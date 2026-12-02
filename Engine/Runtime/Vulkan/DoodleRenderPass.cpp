@@ -152,8 +152,6 @@ namespace Doodle
     {
         //每帧常量的绑定与大小按本 pass 的契约取：着色器加载时按同一份核对
         const DoodleRenderPassLayout& passLayout = GetRenderPassLayout(m_passType);
-        const VkDescriptorSetLayoutBinding& uboBinding = passLayout.uboBinding;
-        const VkDeviceSize uboSize = passLayout.uboSize;
 
         try
         {
@@ -162,7 +160,7 @@ namespace Doodle
             for (DoodleGraphicsBuffer& buffer : m_passUbos)
             {
                 buffer.Initialize(*m_pDevice,
-                                  uboSize,
+                    passLayout.uboSize,
                                   VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                   DoodleGraphicsBuffer::EMemoryType::HostVisible);
             }
@@ -171,7 +169,7 @@ namespace Doodle
             {
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                 .bindingCount = 1,
-                .pBindings = &uboBinding
+                .pBindings = &passLayout.uboBinding
             };
             if (vkCreateDescriptorSetLayout(m_pDevice->GetLogicalDevice(), &layoutInfo, nullptr, &m_passUboDescriptorSetLayout) != VK_SUCCESS)
             {
@@ -222,14 +220,14 @@ namespace Doodle
                 {
                     .buffer = m_passUbos[i].GetBuffer(),
                     .offset = 0,
-                    .range = uboSize
+                    .range = passLayout.uboSize
                 };
 
                 const VkWriteDescriptorSet descriptorWrite
                 {
                     .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                     .dstSet = m_passUboDescriptorSets[i],
-                    .dstBinding = uboBinding.binding,
+                    .dstBinding = passLayout.uboBinding.binding,
                     .dstArrayElement = 0,
                     .descriptorCount = 1,
                     .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
