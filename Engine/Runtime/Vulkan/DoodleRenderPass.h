@@ -52,7 +52,7 @@ namespace Doodle
      * 一个实例对应一种 pass（EDoodleRenderPassType）。具体是哪种由派生类决定：
      * DoodleForwardPass 是前向主 pass；以后阴影、延迟、后处理各派生一个。派生类在
      * 构造时报上自己的类型，负责自己的附件与 Render 录制，并按自己的附件报出格式
-     * （GetAttachmentFormats：颜色 / 深度附件格式与采样数）；基类按类型取 DoodleRenderPassLayout，
+     * （GetAttachmentFormats：颜色 / 深度附件格式与采样数）；基类构造时按类型绑定 DoodleRenderPassLayout，
      * 负责每个 pass 一份的每帧常量（UBO / 描述符集）与逐绘制项数据范围，以及「着色器 → 管线」
      * 的解析、查找、持有与按附件格式原地重建。
      *
@@ -100,10 +100,11 @@ namespace Doodle
     {
     protected:
         /**
-         * @param passType 这个 pass 是哪一种：基类按它取布局（GetRenderPassLayout）与着色器的描述
+         * @param passType 这个 pass 是哪一种：基类按它绑本 pass 的布局（GetRenderPassLayout）与着色器的描述
          */
         explicit DoodleRenderPass(const EDoodleRenderPassType passType)
             : m_passType(passType)
+            , m_passLayout(GetRenderPassLayout(passType))
         {
         }
 
@@ -186,7 +187,7 @@ namespace Doodle
          * 此时还没有任何管线
          *
          * 由派生类在自己的 Initialize 里调用，把调用方给的设备原样交给这里；
-         * 每帧常量的绑定与大小、逐绘制项数据的范围由基类按构造时的 pass 类型从
+         * 每帧常量的绑定与大小、逐绘制项数据的范围由基类按构造时绑定的
          * DoodleRenderPassLayout 取。附件格式由基类在这里向派生类要一次（GetAttachmentFormats）
          * 记下，所以派生类要先绑好自己的附件来源再调这里。基类不关心这个 pass 的颜色 /
          * 深度附件从哪来。
@@ -238,11 +239,11 @@ namespace Doodle
         /**
          * 本 pass 逐绘制项数据的范围：录制时 vkCmdPushConstants 用它
          *
-         * 直接取契约、不另存副本；建管线布局用的也是这一份
+         * 取构造时按 pass 类型绑定的契约；建管线布局用的也是这一份
          */
         [[nodiscard]] VkPushConstantRange GetDrawItemDataRange() const
         {
-            return GetRenderPassLayout(m_passType).drawItemDataRange;
+            return m_passLayout.drawItemDataRange;
         }
 
         /**
@@ -293,13 +294,19 @@ namespace Doodle
         const EDoodleRenderPassType m_passType;
 
         /**
+         * 本 pass 的契约；构造时按 pass 类型从 GetRenderPassLayout 取，
+         * 指向进程生命期的静态对象，不持有
+         */
+        const DoodleRenderPassLayout& m_passLayout;
+
+        /**
          * 表里管线建的时候用的附件格式与采样数：Initialize 时按 GetAttachmentFormats 记下，
          * 新建的管线都按它建；格式变了，OnAttachmentsRecreated 把管线全部重建成功后才换
          */
-        DoodleRenderPassAttachmentFormats m_attachmentFormats;
+        DoodleRenderPassAttachmentFormats m_passAttachmentFormats;
 
         /**
-         * 每帧常量的 UBO：本 pass 每在途帧一块，HostVisible 类型
+         * 每帧常量的 UBO：本 pass 每在途帧一块，HostWritable 类型
          *
          * 不随交换链重建：窗口缩放只改投影矩阵的内容，不改缓冲对象。
          * 数量必须与 MAX_FRAMES_IN_FLIGHT 一致

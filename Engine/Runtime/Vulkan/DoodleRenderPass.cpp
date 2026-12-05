@@ -17,7 +17,7 @@ namespace Doodle
         m_pDevice = &device;
 
         //附件格式向派生类要一次记下：之后新建的管线都按这份建。派生类在调这里之前已经绑好了自己的附件来源
-        m_attachmentFormats = GetAttachmentFormats();
+        m_passAttachmentFormats = GetAttachmentFormats();
 
         //每帧常量资源，每个 pass 一份
         CreatePassUboResources();
@@ -63,7 +63,7 @@ namespace Doodle
     {
         //按附件现取一份，和表里管线建的时候用的那份比：只变尺寸时格式相同，管线不用动
         const DoodleRenderPassAttachmentFormats attachmentFormats = GetAttachmentFormats();
-        if (attachmentFormats == m_attachmentFormats)
+        if (attachmentFormats == m_passAttachmentFormats)
         {
             return;
         }
@@ -75,7 +75,7 @@ namespace Doodle
         }
 
         //全部成功才记下新格式：之后再解析的管线也用它
-        m_attachmentFormats = attachmentFormats;
+        m_passAttachmentFormats = attachmentFormats;
     }
 
     const DoodleVulkanPipelineObject& DoodleRenderPass::ResolvePipeline(const DoodleShader& shader)
@@ -118,7 +118,7 @@ namespace Doodle
                 .device = *m_pDevice,
                 .passUboDescriptorSetLayout = m_passUboDescriptorSetLayout,
                 .pushConstantRange = GetDrawItemDataRange(),
-                .attachmentFormats = m_attachmentFormats,
+                .attachmentFormats = m_passAttachmentFormats,
                 .shaderPass = shaderPass
             });
         }
@@ -143,64 +143,79 @@ namespace Doodle
 
     void DoodleRenderPass::CreatePassUboResources()
     {
-        //每帧常量的绑定与大小按本 pass 的契约取：着色器加载时按同一份核对
-        const DoodleRenderPassLayout& passLayout = GetRenderPassLayout(m_passType);
+        //初始化器是手写的两个，个数必须和常量一致；改常量时在这里编译期报错
+        static_assert(MAX_FRAMES_IN_FLIGHT == 2, "descriptorSetLayouts 的初始化器个数必须和 MAX_FRAMES_IN_FLIGHT 同步");
 
+        //每帧常量的绑定与大小按本 pass 的契约取：着色器加载时按同一份核对
         try
         {
-            //UBO 每帧更新，走 HostVisible 类型（CPU 直接写），不走设备本地 + 中转。
+            //UBO 每帧更新，走 HostWritable 类型（CPU 直接写），不走设备本地 + 中转。
             //映射由第一次 Write 建立，这里只负责分配
             for (DoodleGraphicsBuffer& buffer : m_passUbos)
             {
-                buffer.Initialize(*m_pDevice,
-                    passLayout.uboSize,
-                                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                                  DoodleGraphicsBuffer::EMemoryType::HostVisible);
+                buffer.Initialize(
+                    *m_pDevice,
+                    m_passLayout.uboSize,
+                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                    DoodleGraphicsBuffer::EMemoryType::HostWritable);
             }
 
-            const VkDescriptorSetLayoutCreateInfo layoutInfo
+            //创建UBO的DescriptorSetLayout
+            const VkDescriptorSetLayoutCreateInfo descriptorSetLayoutInfo
             {
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                 .bindingCount = 1,
-                .pBindings = &passLayout.uboBinding
+                .pBindings = &m_passLayout.uboBinding
             };
-            if (vkCreateDescriptorSetLayout(m_pDevice->GetLogicalDevice(), &layoutInfo, nullptr, &m_passUboDescriptorSetLayout) != VK_SUCCESS)
+            const auto descriptorSetLayoutCreateResult = vkCreateDescriptorSetLayout(
+                m_pDevice->GetLogicalDevice(),
+                &descriptorSetLayoutInfo,
+                nullptr,
+                &m_passUboDescriptorSetLayout);
+            if (descriptorSetLayoutCreateResult != VK_SUCCESS)
             {
                 throw std::runtime_error("failed to create the per-frame constants descriptor set layout!");
             }
 
-            const VkDescriptorPoolSize poolSize
+            //创建DescriptorPool
+            constexpr VkDescriptorPoolSize descriptorPoolSize
             {
                 .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                 .descriptorCount = MAX_FRAMES_IN_FLIGHT
             };
-            const VkDescriptorPoolCreateInfo poolInfo
+            const VkDescriptorPoolCreateInfo descriptorPoolInfo
             {
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                 .flags = 0,
                 .maxSets = MAX_FRAMES_IN_FLIGHT,
                 .poolSizeCount = 1,
-                .pPoolSizes = &poolSize
+                .pPoolSizes = &descriptorPoolSize
             };
-            if (vkCreateDescriptorPool(m_pDevice->GetLogicalDevice(), &poolInfo, nullptr,
-                                       &m_passUboDescriptorPool) != VK_SUCCESS)
+            const auto descriptorPoolCreateResult = vkCreateDescriptorPool(
+                m_pDevice->GetLogicalDevice(),
+                &descriptorPoolInfo,
+                nullptr,
+                &m_passUboDescriptorPool);
+            if (descriptorPoolCreateResult != VK_SUCCESS)
             {
                 throw std::runtime_error("failed to create the per-frame constants descriptor pool!");
             }
 
-            //pSetLayouts 要求「每个集合一个布局句柄」，不会自动广播同一个布局，
-            //所以即使所有集合共用同一份布局，也要把它重复 N 次
-            std::array<VkDescriptorSetLayout, MAX_FRAMES_IN_FLIGHT> layouts;
-            layouts.fill(m_passUboDescriptorSetLayout);
-            const VkDescriptorSetAllocateInfo allocInfo
+            //从DescriptorPool中分配DescriptorSet
+            VkDescriptorSetLayout descriptorSetLayouts[MAX_FRAMES_IN_FLIGHT]{m_passUboDescriptorSetLayout, m_passUboDescriptorSetLayout};
+            const VkDescriptorSetAllocateInfo descriptorSetAllocInfo
             {
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                 .descriptorPool = m_passUboDescriptorPool,
                 .descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
-                .pSetLayouts = layouts.data()
+                //pSetLayouts 要求「每个集合一个布局句柄」，不会自动广播同一个布局，所以即使所有集合共用同一份布局，也要把它重复 N 次
+                .pSetLayouts = descriptorSetLayouts
             };
-            m_passUboDescriptorSets.fill(VK_NULL_HANDLE);
-            if (vkAllocateDescriptorSets(m_pDevice->GetLogicalDevice(), &allocInfo, m_passUboDescriptorSets.data()) != VK_SUCCESS)
+            const auto descriptorSetAllocResult = vkAllocateDescriptorSets(
+                m_pDevice->GetLogicalDevice(),
+                &descriptorSetAllocInfo,
+                m_passUboDescriptorSets.data());
+            if (descriptorSetAllocResult != VK_SUCCESS)
             {
                 throw std::runtime_error("failed to allocate the per-frame constants descriptor sets!");
             }
@@ -213,14 +228,14 @@ namespace Doodle
                 {
                     .buffer = m_passUbos[i].GetBuffer(),
                     .offset = 0,
-                    .range = passLayout.uboSize
+                    .range = m_passLayout.uboSize
                 };
 
                 const VkWriteDescriptorSet descriptorWrite
                 {
                     .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                     .dstSet = m_passUboDescriptorSets[i],
-                    .dstBinding = passLayout.uboBinding.binding,
+                    .dstBinding = m_passLayout.uboBinding.binding,
                     .dstArrayElement = 0,
                     .descriptorCount = 1,
                     .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -240,23 +255,21 @@ namespace Doodle
 
     void DoodleRenderPass::DestroyPassUboResources()
     {
-        if (m_pDevice != nullptr)
+        //池先走：集合的寿命与池一致，随池一起失效
+        if (m_passUboDescriptorPool != VK_NULL_HANDLE)
         {
-            //池先走：集合的寿命与池一致，随池一起失效
-            if (m_passUboDescriptorPool != VK_NULL_HANDLE)
-            {
-                vkDestroyDescriptorPool(m_pDevice->GetLogicalDevice(), m_passUboDescriptorPool, nullptr);
-                m_passUboDescriptorPool = VK_NULL_HANDLE;
-            }
-
-            //布局只在创建管线布局时被读过一次；管线已经先于这里销毁
-            if (m_passUboDescriptorSetLayout != VK_NULL_HANDLE)
-            {
-                vkDestroyDescriptorSetLayout(m_pDevice->GetLogicalDevice(), m_passUboDescriptorSetLayout, nullptr);
-                m_passUboDescriptorSetLayout = VK_NULL_HANDLE;
-            }
+            vkDestroyDescriptorPool(m_pDevice->GetLogicalDevice(), m_passUboDescriptorPool, nullptr);
+            m_passUboDescriptorPool = VK_NULL_HANDLE;
         }
 
+        //布局只在创建管线布局时被读过一次；管线已经先于这里销毁
+        if (m_passUboDescriptorSetLayout != VK_NULL_HANDLE)
+        {
+            vkDestroyDescriptorSetLayout(m_pDevice->GetLogicalDevice(), m_passUboDescriptorSetLayout, nullptr);
+            m_passUboDescriptorSetLayout = VK_NULL_HANDLE;
+        }
+
+        //在池销毁后把悬空值擦掉
         m_passUboDescriptorSets.fill(VK_NULL_HANDLE);
 
         //Destroy 内部会先解除持久映射，再销毁 buffer/memory；未初始化时是空操作

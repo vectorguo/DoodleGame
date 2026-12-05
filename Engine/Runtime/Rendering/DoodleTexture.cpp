@@ -79,7 +79,7 @@ namespace Doodle
         stagingBuffer.Initialize(*m_pDevice,
                                  size,
                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                 DoodleGraphicsBuffer::EMemoryType::HostVisible);
+                                 DoodleGraphicsBuffer::EMemoryType::HostWritable);
         stagingBuffer.Write(pixels, size);
 
         //传输命令的 begin / 录制 / 提交 / 等待都在命令层；这里只把

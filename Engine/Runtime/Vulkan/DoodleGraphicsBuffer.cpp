@@ -128,7 +128,7 @@ namespace Doodle
             //做成成员反而会凭空引入「它此刻是否有效」这个状态问题，而这个状态问题
             //本来不存在。它同时也是一份不变量：只要它还活着，数据就还没搬完
             DoodleGraphicsBuffer stagingBuffer;
-            stagingBuffer.Initialize(device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, EMemoryType::HostVisible);
+            stagingBuffer.Initialize(device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, EMemoryType::HostWritable);
 
             //先把数据写进中转，再录拷贝命令 —— 这个顺序是规范给的免费保证：
             //写在前、提交在后，拷贝命令读到的必然是写完的数据，中间不需要任何屏障。
@@ -145,7 +145,7 @@ namespace Doodle
         }
         else
         {
-            //HostVisible：分配后直接写，不经过中转
+            //HostWritable：分配后直接写，不经过中转
             Initialize(device, size, usage, memoryType);
             Write(pData, size);
         }
@@ -206,16 +206,16 @@ namespace Doodle
     {
         //前置条件在这里断掉，不留给校验层：
         //  - 未初始化：没有内存可写
-        //  - 不是 HostVisible：DeviceLocal 的 CPU 根本映射不到，写它必须走中转
+        //  - 不是 HostWritable：DeviceLocal 的 CPU 根本映射不到，写它必须走中转
         //  - 越界：memcpy 会踩坏后面的数据，校验层也查不到
         if (m_pDevice == nullptr || m_buffer == VK_NULL_HANDLE)
         {
             throw std::runtime_error("cannot write buffer: it is not initialized!");
         }
 
-        if (m_memoryType != EMemoryType::HostVisible)
+        if (m_memoryType != EMemoryType::HostWritable)
         {
-            throw std::runtime_error("cannot write buffer: memory is not host-visible!");
+            throw std::runtime_error("cannot write buffer: memory type is not host-writable!");
         }
 
         if (size > m_size)
@@ -248,7 +248,7 @@ namespace Doodle
 
     void DoodleGraphicsBuffer::Map()
     {
-        //只由 Write 调用：调用前已经确认初始化且类型是 HostVisible。
+        //只由 Write 调用：调用前已经确认初始化且类型是 HostWritable。
         //已映射时直接返回，保持「一块缓冲最多映射一次」这条不变量
         if (m_pMappedData == nullptr)
         {
@@ -276,7 +276,7 @@ namespace Doodle
         {
             case EMemoryType::DeviceLocal:
                 return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-            case EMemoryType::HostVisible:
+            case EMemoryType::HostWritable:
                 return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             default:
                 throw std::runtime_error("unknown buffer memory profile!");

@@ -41,7 +41,7 @@ namespace Doodle
      *
      * - 初始化期一次性写入 DeviceLocal → 带 pData 的 Initialize（内部走中转拷贝）
      * - 初始化后 GPU 侧拷贝 → CopyFrom / CopyTo
-     * - HostVisible 的 CPU 写入 → Write（第一次写自动建立持久映射）
+     * - HostWritable 的 CPU 写入 → Write（第一次写自动建立持久映射）
      *
      * 不开放原始 VkMemoryPropertyFlags：本类只支持上面两档的语义，让调用方拼出
      * 「类并不真正处理」的组合（比如 HOST_VISIBLE 不带 COHERENT），只会把错误拖到运行时
@@ -76,12 +76,12 @@ namespace Doodle
             DeviceLocal,
 
             /**
-             * CPU 可见：要求 HOST_VISIBLE | HOST_COHERENT
+             * CPU 可直接写：要求 HOST_VISIBLE | HOST_COHERENT
              *
              * CPU 可以直接映射写入，写完不需要手动 flush。适合每帧更新或一次性的
              * 小数据（UBO、中转缓冲）。GPU 读它要过总线，不适合大块静态数据
              */
-            HostVisible,
+            HostWritable,
         };
 
         DoodleGraphicsBuffer() = default;
@@ -96,14 +96,14 @@ namespace Doodle
          * 建出缓冲对象、按它的内存需求分配、再绑起来
          *
          * 只负责「建成什么样」，不写任何数据，内容未定义。之后怎么填由类型决定：
-         * HostVisible 用 Write；DeviceLocal 用带 pData 的重载、CopyFrom 或 GPU 写入
+         * HostWritable 用 Write；DeviceLocal 用带 pData 的重载、CopyFrom 或 GPU 写入
          *
          * @param device 已初始化的Vulkan设备，取逻辑设备与物理设备（查内存类型用）
          * @param size 缓冲的逻辑尺寸，单位字节，必须大于 0。这是「里面装得下几个字节」，
          *        不是分配尺寸 —— 后者由驱动算，通常更大
          * @param usage 用途标志。决定这一路上驱动怎么摆放它，也决定哪些命令能访问它。
          *        要被拷贝命令写入时必须带 VK_BUFFER_USAGE_TRANSFER_DST_BIT
-         * @param memoryType 内存类型，取 DeviceLocal 或 HostVisible
+         * @param memoryType 内存类型，取 DeviceLocal 或 HostWritable
          *
          * @throws std::runtime_error size 为 0，或找不到满足要求的内存类型
          * @throws std::logic_error 本对象已经初始化过（要先 Destroy 再重建）
@@ -122,7 +122,7 @@ namespace Doodle
          *
          * - DeviceLocal：正式缓冲自动补上 TRANSFER_DST，再建一块 host 可见的中转，
          *   Write 进去、用 GPU 拷贝搬过来、等完成、销毁中转。数据从此住在显存里
-         * - HostVisible：分配后直接 Write，不经过中转
+         * - HostWritable：分配后直接 Write，不经过中转
          *
          * @param device 已初始化的 Vulkan 设备
          * @param size 数据字节数，也是本缓冲的逻辑尺寸
@@ -151,7 +151,7 @@ namespace Doodle
         /**
          * 从 CPU 内存写一段数据进这块缓冲
          *
-         * 仅 HostVisible 类型可用。第一次调用会在内部建立整块缓冲的持久映射，
+         * 仅 HostWritable 类型可用。第一次调用会在内部建立整块缓冲的持久映射，
          * 之后一直复用、直到 Destroy —— 帧循环里不会发生 map/unmap，
          * 调用方也不需要持有映射指针
          *
@@ -164,7 +164,7 @@ namespace Doodle
          *
          * @note 映射不负责同步：调用方必须保证写入时 GPU 没有在读/写这块缓冲
          *
-         * @throws std::runtime_error 缓冲未初始化、类型不是 HostVisible、
+         * @throws std::runtime_error 缓冲未初始化、类型不是 HostWritable、
          *         源指针为空，或写入超范围
          */
         void Write(const void* pData, VkDeviceSize size);
@@ -231,7 +231,7 @@ namespace Doodle
         /**
          * 建立整块缓冲的持久映射；已映射时是空操作
          *
-         * 只由 Write 调用，调用前 Write 已经确认缓冲已初始化、类型是 HostVisible。
+         * 只由 Write 调用，调用前 Write 已经确认缓冲已初始化、类型是 HostWritable。
          * 映射保留到 Destroy —— 它不归调用方管，也没有单独解除的公开入口
          */
         void Map();
