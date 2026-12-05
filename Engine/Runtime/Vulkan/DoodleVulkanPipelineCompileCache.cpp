@@ -13,6 +13,8 @@
 
 namespace Doodle
 {
+    VkPipelineCache DoodleVulkanPipelineCompileCache::s_pipelineCache = VK_NULL_HANDLE;
+
     void DoodleVulkanPipelineCompileCache::Initialize(const DoodleVulkanDevice& device, const std::vector<std::byte>& initialData)
     {
         m_pDevice = &device;
@@ -29,8 +31,9 @@ namespace Doodle
             .pInitialData = initialData.empty() ? nullptr : initialData.data()
         };
 
-        if (vkCreatePipelineCache(m_pDevice->GetLogicalDevice(), &createInfo, nullptr, &m_pipelineCache) != VK_SUCCESS)
+        if (vkCreatePipelineCache(m_pDevice->GetLogicalDevice(), &createInfo, nullptr, &s_pipelineCache) != VK_SUCCESS)
         {
+            s_pipelineCache = VK_NULL_HANDLE;
             m_pDevice = nullptr;
             throw std::runtime_error("failed to create pipeline cache!");
         }
@@ -44,8 +47,8 @@ namespace Doodle
         }
 
         //已经建好的管线不受影响：管线只在创建那一刻读编译缓存
-        vkDestroyPipelineCache(m_pDevice->GetLogicalDevice(), m_pipelineCache, nullptr);
-        m_pipelineCache = VK_NULL_HANDLE;
+        vkDestroyPipelineCache(m_pDevice->GetLogicalDevice(), s_pipelineCache, nullptr);
+        s_pipelineCache = VK_NULL_HANDLE;
         m_pDevice = nullptr;
     }
 }

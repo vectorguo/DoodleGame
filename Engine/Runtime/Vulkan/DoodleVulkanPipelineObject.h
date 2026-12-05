@@ -22,9 +22,11 @@ namespace Doodle
      * 要建什么样的输入。Vulkan 创建管线本来就是「一大包输入」的形态；以后加
      * specialization constants、dynamic state 时往这里加字段，Initialize 签名不动。
      *
-     * 必填项用引用：漏填直接编译不过。pipelineCompileCache 允许为空，用值 + 默认值。
-     * passUboDescriptorSetLayout 为空时 Initialize 会抛 invalid_argument（没有每帧常量
-     * 的管线在录制时没有意义）。
+     * 必填项用引用：漏填直接编译不过。passUboDescriptorSetLayout 为空时 Initialize
+     * 会抛 invalid_argument（没有每帧常量的管线在录制时没有意义）。
+     *
+     * 驱动编译缓存不在这里：全进程只有一份，Initialize / Rebuild 内部经
+     * DoodleVulkanPipelineCompileCache::GetPipelineCache 取，见它的类注释。
      */
     struct DoodleVulkanPipelineInitInfo
     {
@@ -32,11 +34,6 @@ namespace Doodle
          * 已初始化的 Vulkan 设备
          */
         const DoodleVulkanDevice& device;
-
-        /**
-         * 驱动编译缓存，可为 VK_NULL_HANDLE（不用缓存）
-         */
-        VkPipelineCache pipelineCompileCache = VK_NULL_HANDLE;
 
         /**
          * 本 pass 每帧常量的描述符集布局：这个 pass 的所有管线共用它，换管线时不必重绑每帧常量
@@ -68,16 +65,19 @@ namespace Doodle
      * - 着色器侧输入（DoodleShaderPass）：两段字节码、set 1 布局、渲染状态、
      *   顶点与实例格式；
      * - pass 侧附件（DoodleRenderPassAttachmentFormats）：附件格式与采样数；
-     * - pass 侧共享：本 pass 每帧常量的描述符集布局、本 pass 的 push constant 范围、
-     *   驱动编译缓存（VkPipelineCache）。
+     * - pass 侧共享：本 pass 每帧常量的描述符集布局、本 pass 的 push constant 范围。
      *
-     * 前两样是管线的创建输入。着色器侧那份定义在 DoodleShaderPass.h，
+     * 建管线时还会用全进程一份的驱动编译缓存（DoodleVulkanPipelineCompileCache），
+     * 它不是本对象的输入：Initialize / Rebuild 内部直接取。
+     *
+     * 这三样是管线的创建输入。着色器侧那份定义在 DoodleShaderPass.h，
      * pass 侧那份定义在 DoodleRenderPassAttachmentFormats.h。着色器侧那份不拷贝、
      * 只记地址（见 m_pShaderPass）：附件格式变化时 Rebuild 还要按它重建。
      *
      * 本类不读文件、不认识门面、也不是单例：字节由要管线的一方读好传进来，
-     * 设备与布局都是参数。同一份输入建几次都一样，谁来建、建几条由
-     * 持有它的 pass（DoodleRenderPass）决定 —— 本类不再是「全工程那一条管线」
+     * 设备与布局都是参数；唯一的全局依赖是驱动编译缓存（静态入口，见上）。
+     * 同一份输入建几次都一样，谁来建、建几条由持有它的 pass（DoodleRenderPass）
+     * 决定 —— 本类不再是「全工程那一条管线」
      *
      * 同一个 pass 内所有管线共用每帧常量的描述符集布局与 push constant 范围，是为了
      * 布局兼容：Vulkan 规定换管线后，已经绑好的描述符集要继续有效，两个管线布局的
@@ -98,7 +98,8 @@ namespace Doodle
         /**
          * 建管线布局与管线
          *
-         * @param info 设备、两个共享句柄与着色器侧输入，见 DoodleVulkanPipelineInitInfo
+         * @param info 设备、每帧常量的描述符集布局、push constant 范围与着色器侧输入，
+         *        见 DoodleVulkanPipelineInitInfo
          *
          * @throw std::invalid_argument 输入不合法（字节码为空、
          *        深度偏移因子不是有限值、每帧常量的描述符集布局为空……）
@@ -119,7 +120,6 @@ namespace Doodle
          *
          * 由持有它的 pass 在附件格式变化时调用
          *
-         * @param pipelineCompileCache 驱动编译缓存，可为 VK_NULL_HANDLE
          * @param attachmentFormats 新的附件格式与采样数
          *
          * @throw std::logic_error 尚未初始化
@@ -128,7 +128,7 @@ namespace Doodle
          * @note 前置条件：GPU 已空闲 —— 旧管线可能还被在途的命令引用着；
          *       Initialize 时给的着色器资产还活着
          */
-        void Rebuild(VkPipelineCache pipelineCompileCache, const DoodleRenderPassAttachmentFormats& attachmentFormats);
+        void Rebuild(const DoodleRenderPassAttachmentFormats& attachmentFormats);
 
         /**
          * 销毁管线与管线布局
@@ -182,8 +182,7 @@ namespace Doodle
          * 返回句柄而不是直接写成员：调用方决定什么时候装上它。
          * 前置条件：m_pShaderPass 已记下、m_pipelineLayout 已创建
          */
-        [[nodiscard]] VkPipeline CreateGraphicsPipeline(VkPipelineCache pipelineCompileCache,
-                                                        const DoodleRenderPassAttachmentFormats& attachmentFormats) const;
+        [[nodiscard]] VkPipeline CreateGraphicsPipeline(const DoodleRenderPassAttachmentFormats& attachmentFormats) const;
 
         /**
          * 销毁图形管线，并把句柄置空

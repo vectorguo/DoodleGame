@@ -12,22 +12,23 @@
 namespace Doodle
 {
     //只在接口签名里出现，完整定义留给源文件
+    class DoodleVulkanDevice;
     class DoodleSwapChain;
     class DoodleDepthImages;
 
     /**
      * 初始化前向 pass 的全部输入
      *
-     * renderPassInfo 是基类要的设备与编译缓存，原样转交；每帧常量与逐绘制项数据范围由基类按
+     * device 是基类要的 Vulkan 设备，原样转交；每帧常量与逐绘制项数据范围由基类按
      * forward 的契约自己取。swapChain / depthImages 是本 pass 算附件格式的来源
      * —— 格式由本类从这两样算出来，不由调用方给。
      */
     struct DoodleForwardPassInitInfo
     {
         /**
-         * 基类要的设备与共享句柄，原样转交
+         * 基类要的设备，原样转交
          */
-        DoodleRenderPassInitInfo renderPassInfo;
+        const DoodleVulkanDevice& device;
 
         /**
          * 颜色附件的来源
@@ -63,7 +64,7 @@ namespace Doodle
         /**
          * 绑定前向 pass 的公共输入与颜色 / 深度附件来源
          *
-         * @param info 基类要的共享服务 + 本 pass 的颜色 / 深度附件来源；
+         * @param info 基类要的设备 + 本 pass 的颜色 / 深度附件来源；
          *        句柄与附件对象都必须活得比本 pass 久
          *
          * @note 前置条件：尚未初始化

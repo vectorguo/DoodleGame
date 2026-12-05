@@ -24,8 +24,8 @@ namespace Doodle
      * 这里只把 loader 构造需要的服务传进来；将来新增资源类型需要更多服务时，
      * 往这个结构体加字段即可，Initialize 的调用点只有一处。
      *
-     * 命名口径：初始化输入统一叫 ...InitInfo（与 DoodleRenderPassInitInfo /
-     * DoodleForwardPassInitInfo 一致）；运行时操作的输入才叫 ...Context。
+     * 命名口径：初始化输入统一叫 ...InitInfo（与 DoodleForwardPassInitInfo /
+     * DoodleShadowPassInitInfo 一致）；运行时操作的输入才叫 ...Context。
      */
     struct DoodleAssetManagerInitInfo
     {

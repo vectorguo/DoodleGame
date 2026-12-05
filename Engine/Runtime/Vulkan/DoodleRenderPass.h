@@ -47,32 +47,6 @@ namespace Doodle
     };
 
     /**
-     * 初始化 pass 时由调用方提供的共享服务
-     *
-     * 里面全是借来的句柄，不归本 pass 所有，必须活得比它久。派生类原样收下
-     * 再转交给基类；以后基类要多用一项共享服务，往这里加字段即可，
-     * 各派生 pass 的 Initialize 签名与调用点都不用动。
-     *
-     * 必填项用引用：漏填直接编译不过；可空的句柄用值 + 默认值。
-     *
-     * 这里只放调用方真正提供的东西。本 pass 每帧常量的绑定与大小、逐绘制项数据的
-     * 范围不在这里：基类按自己的 pass 类型从 DoodleRenderPassLayout 取。附件格式
-     * 也不在这里：它由派生类按自己的附件现算（GetAttachmentFormats），不是调用方输入。
-     */
-    struct DoodleRenderPassInitInfo
-    {
-        /**
-         * 已初始化的 Vulkan 设备
-         */
-        const DoodleVulkanDevice& device;
-
-        /**
-         * 驱动编译缓存
-         */
-        VkPipelineCache pipelineCompileCache = VK_NULL_HANDLE;
-    };
-
-    /**
      * 渲染 pass 基类：持有一种 pass 的全部管线与本 pass 的每帧常量资源
      *
      * 一个实例对应一种 pass（EDoodleRenderPassType）。具体是哪种由派生类决定：
@@ -114,10 +88,11 @@ namespace Doodle
      * 格式都要重新过一遍。
      *
      * **生命周期**：由 DoodleRenderPipeline 持有，排在描述符管理器与驱动编译缓存之后建、
-     * 之前拆 —— 原地重建时还要用到每帧常量的描述符集布局与驱动编译缓存。Destroy 先拆管线，
-     * 再拆本 pass 的常量资源（池 → 布局 → UBO）。派生 pass 目前没有自己要拆的资源
-     * （前向 pass 的附件是借的）；以后哪个 pass 自己持有资源（比如阴影 pass 自己建
-     * shadow map），在 Destroy 末尾加派生类的清理钩子，派生类不要覆盖 Destroy。
+     * 之前拆 —— 原地重建时还要用到每帧常量的描述符集布局；驱动编译缓存由管线对象
+     * 在创建时自己取（全进程静态句柄，见 DoodleVulkanPipelineCompileCache），本类不持有。
+     * Destroy 先拆管线，再拆本 pass 的常量资源（池 → 布局 → UBO）。派生 pass 目前没有
+     * 自己要拆的资源（前向 pass 的附件是借的）；以后哪个 pass 自己持有资源（比如阴影
+     * pass 自己建 shadow map），在 Destroy 末尾加派生类的清理钩子，派生类不要覆盖 Destroy。
      *
      * 不可复制：表里的管线各自持有句柄
      */
@@ -205,34 +180,24 @@ namespace Doodle
          */
         void OnAttachmentsRecreated();
 
-        /**
-         * 这个 pass 里有几条管线
-         *
-         * 验收与以后的调试界面都要看它：每个在本 pass 有描述的着色器一条
-         */
-        [[nodiscard]] std::size_t GetPipelineCount() const
-        {
-            return m_pipelines.size();
-        }
-
     protected:
         /**
-         * 绑定这个 pass 共用的服务、按本 pass 的契约建常量资源，并记下附件格式；
+         * 绑定这个 pass 共用的设备、按本 pass 的契约建常量资源，并记下附件格式；
          * 此时还没有任何管线
          *
-         * 由派生类在自己的 Initialize 里调用，把调用方给的设备 / 编译缓存原样交给这里；
+         * 由派生类在自己的 Initialize 里调用，把调用方给的设备原样交给这里；
          * 每帧常量的绑定与大小、逐绘制项数据的范围由基类按构造时的 pass 类型从
          * DoodleRenderPassLayout 取。附件格式由基类在这里向派生类要一次（GetAttachmentFormats）
          * 记下，所以派生类要先绑好自己的附件来源再调这里。基类不关心这个 pass 的颜色 /
          * 深度附件从哪来。
          *
-         * @param initInfo 设备与编译缓存，都必须活得比本 pass 久
+         * @param device 已初始化的 Vulkan 设备，必须活得比本 pass 久
          *
          * @throw std::runtime_error 常量资源建不出来；失败时已经建出的部分会被收掉
          *
          * @note 前置条件：尚未初始化
          */
-        void Initialize(const DoodleRenderPassInitInfo& initInfo);
+        void Initialize(const DoodleVulkanDevice& device);
 
         /**
          * 取某个着色器在本 pass 里的管线；没解析过就建一条
@@ -318,6 +283,11 @@ namespace Doodle
 
     private:
         /**
+         * Vulkan设备层，在 Initialize 时绑定
+         */
+        const DoodleVulkanDevice* m_pDevice = nullptr;
+
+        /**
          * 这个 pass 是哪一种；构造时定下，之后不变
          */
         const EDoodleRenderPassType m_passType;
@@ -325,16 +295,8 @@ namespace Doodle
         /**
          * 表里管线建的时候用的附件格式与采样数：Initialize 时按 GetAttachmentFormats 记下，
          * 新建的管线都按它建；格式变了，OnAttachmentsRecreated 把管线全部重建成功后才换
-         *
-         * 不是附件此刻的格式（那是 GetAttachmentFormats）：附件重建之后、比对之前两者可能不同 ——
-         * 要不要重建正是靠这份旧值判断
          */
         DoodleRenderPassAttachmentFormats m_attachmentFormats;
-
-        /**
-         * Vulkan设备层，在 Initialize 时绑定
-         */
-        const DoodleVulkanDevice* m_pDevice = nullptr;
 
         /**
          * 每帧常量的 UBO：本 pass 每在途帧一块，HostVisible 类型
@@ -358,11 +320,6 @@ namespace Doodle
          * 每帧常量的描述符集：每在途帧一个，各自把该帧的 UBO 接到 binding 0
          */
         std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_passUboDescriptorSets{};
-
-        /**
-         * 驱动编译缓存，不持有
-         */
-        VkPipelineCache m_pipelineCompileCache = VK_NULL_HANDLE;
 
         /**
          * 管线表：着色器 → 本 pass 的管线

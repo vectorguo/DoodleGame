@@ -13,19 +13,20 @@ namespace Doodle
 {
     //只在接口签名里出现，完整定义留给源文件
     class DoodleShader;
+    class DoodleVulkanDevice;
 
     /**
      * 初始化阴影 pass 的全部输入
      *
-     * 现在只转交基类要的设备与编译缓存；真正实现时再加 shadow map 尺寸 /
+     * 现在只有基类要的设备；真正实现时再加 shadow map 尺寸 /
      * 格式这类本 pass 自己的配置。
      */
     struct DoodleShadowPassInitInfo
     {
         /**
-         * 基类要的设备与编译缓存
+         * 基类要的设备，原样转交
          */
-        DoodleRenderPassInitInfo renderPassInfo;
+        const DoodleVulkanDevice& device;
     };
 
     /**
@@ -56,7 +57,7 @@ namespace Doodle
          *
          * 基类按 shadow 的契约建出每帧常量资源；本 pass 自己还不建任何资源。
          *
-         * @param info 基类要的设备与编译缓存；都必须活得比本 pass 久
+         * @param info 基类要的设备；必须活得比本 pass 久
          *
          * @note 前置条件：尚未初始化
          */

@@ -97,7 +97,7 @@ namespace Doodle
          *
          * 顺序：深度图 → 材质描述符管理器 → 驱动编译缓存 → shadow pass → 前向 pass。
          * 深度图要交换链尺寸；描述符管理器的默认白图要借命令管理层的传输池；
-         * 两个 pass 都只要设备与编译缓存 —— 各自建自己的 per-pass 常量资源。
+         * 两个 pass 都只要设备 —— 各自建自己的 per-pass 常量资源。
          *
          * @param vulkanManager 已初始化的 Vulkan 后端：本类从这里取设备、交换链
          *        以及以后可能需要的其他后端服务。参数收成一个对象，后端新增服务时
@@ -216,9 +216,10 @@ namespace Doodle
         DoodleDescriptorManager m_descriptorManager;
 
         /**
-         * 驱动编译缓存：全进程一个，所有 pass 共用
+         * 驱动编译缓存：全进程一个，句柄是静态的（建管线的一方自己取）
          *
-         * 排在描述符管理器之后、所有 pass 之前（建管线时要用它）
+         * 本类持有实例只负责初始化 / 销毁的时序，排在描述符管理器之后、
+         * 所有 pass 之前：管线对象建管线时要取它
          */
         DoodleVulkanPipelineCompileCache m_pipelineCompileCache;
 

@@ -29,7 +29,7 @@ namespace Doodle
 
         //每帧常量与逐绘制项数据范围由基类按 forward 的契约自己取。附件格式不用交：
         //基类在 Initialize 里按上面这两个附件来源问一次（GetAttachmentFormats），所以要先绑好再调
-        DoodleRenderPass::Initialize(info.renderPassInfo);
+        DoodleRenderPass::Initialize(info.device);
     }
 
     void DoodleForwardPass::UpdatePassUbo(const DoodleFrameContext& context)

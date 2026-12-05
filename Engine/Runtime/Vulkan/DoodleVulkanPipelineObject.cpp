@@ -13,6 +13,7 @@
 #include "DoodleShaderModule.h"
 #include "DoodleShaderPass.h"
 #include "DoodleVulkanDevice.h"
+#include "DoodleVulkanPipelineCompileCache.h"
 
 namespace Doodle
 {
@@ -37,7 +38,7 @@ namespace Doodle
             CreatePipelineLayout(info.passUboDescriptorSetLayout,
                                  info.shaderPass.materialDescriptorSetLayout,
                                  info.pushConstantRange);
-            m_graphicsPipeline = CreateGraphicsPipeline(info.pipelineCompileCache, info.attachmentFormats);
+            m_graphicsPipeline = CreateGraphicsPipeline(info.attachmentFormats);
         }
         catch (...)
         {
@@ -48,7 +49,7 @@ namespace Doodle
         }
     }
 
-    void DoodleVulkanPipelineObject::Rebuild(VkPipelineCache pipelineCompileCache, const DoodleRenderPassAttachmentFormats& attachmentFormats)
+    void DoodleVulkanPipelineObject::Rebuild(const DoodleRenderPassAttachmentFormats& attachmentFormats)
     {
         if (m_pDevice == nullptr || m_pipelineLayout == VK_NULL_HANDLE)
         {
@@ -57,7 +58,7 @@ namespace Doodle
 
         //布局与附件格式无关，原样保留；只换管线本身，着色器侧输入还是 Initialize 时记下的那份。
         //新的建出来之前不动旧的：CreateGraphicsPipeline 抛异常时旧管线仍然完好
-        const VkPipeline rebuiltPipeline = CreateGraphicsPipeline(pipelineCompileCache, attachmentFormats);
+        const VkPipeline rebuiltPipeline = CreateGraphicsPipeline(attachmentFormats);
         DestroyGraphicsPipeline();
         m_graphicsPipeline = rebuiltPipeline;
     }
@@ -150,7 +151,7 @@ namespace Doodle
         }
     }
 
-    VkPipeline DoodleVulkanPipelineObject::CreateGraphicsPipeline(VkPipelineCache pipelineCompileCache, const DoodleRenderPassAttachmentFormats& attachmentFormats) const
+    VkPipeline DoodleVulkanPipelineObject::CreateGraphicsPipeline(const DoodleRenderPassAttachmentFormats& attachmentFormats) const
     {
         const VkDevice logicalDevice = m_pDevice->GetLogicalDevice();
         const DoodleShaderPass& shaderPass = *m_pShaderPass;
@@ -358,10 +359,18 @@ namespace Doodle
             .basePipelineIndex = -1
         };
 
-        //第二参数是驱动编译缓存：同一份着色器与状态再建一次时，驱动可以直接
-        //取上次的编译结果。它默认内部同步，多个线程同时建管线可以共用一个
+        //第二参数是驱动编译缓存，全进程一份，从静态入口取：同一份着色器与状态
+        //再建一次时，驱动可以直接取上次的编译结果。它默认内部同步，多个线程
+        //同时建管线可以共用一个；未初始化 / 已销毁时是 VK_NULL_HANDLE，
+        //Vulkan 把它当作「不使用缓存」
         VkPipeline graphicsPipeline = VK_NULL_HANDLE;
-        const auto result = vkCreateGraphicsPipelines(logicalDevice, pipelineCompileCache, 1, &pipelineInfo, nullptr, &graphicsPipeline);
+        const auto result = vkCreateGraphicsPipelines(
+            logicalDevice,
+            DoodleVulkanPipelineCompileCache::GetPipelineCache(),
+            1,
+            &pipelineInfo,
+            nullptr,
+            &graphicsPipeline);
 
         //不管成没成功，模块都已经没用了：成功时编译结果在管线里，失败时没有管线
         vkDestroyShaderModule(logicalDevice, fragShaderModule, nullptr);

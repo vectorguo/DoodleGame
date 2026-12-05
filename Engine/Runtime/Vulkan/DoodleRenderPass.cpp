@@ -7,19 +7,14 @@
 
 #include "DoodleRenderPass.h"
 
-#include <stdexcept>
-#include <string>
-#include <utility>
-
 #include "DoodleVulkanDevice.h"
 #include "Rendering/DoodleShader.h"
 
 namespace Doodle
 {
-    void DoodleRenderPass::Initialize(const DoodleRenderPassInitInfo& initInfo)
+    void DoodleRenderPass::Initialize(const DoodleVulkanDevice& device)
     {
-        m_pDevice = &initInfo.device;
-        m_pipelineCompileCache = initInfo.pipelineCompileCache;
+        m_pDevice = &device;
 
         //附件格式向派生类要一次记下：之后新建的管线都按这份建。派生类在调这里之前已经绑好了自己的附件来源
         m_attachmentFormats = GetAttachmentFormats();
@@ -36,7 +31,6 @@ namespace Doodle
         //管线先走：它们的管线布局引用每帧常量的描述符集布局。然后拆本 pass 的常量资源
         DestroyPassUboResources();
 
-        m_pipelineCompileCache = VK_NULL_HANDLE;
         m_pDevice = nullptr;
     }
 
@@ -77,7 +71,7 @@ namespace Doodle
         //每条管线按自己记下的着色器 pass 数据、用新的附件格式重建；对象不动，交出去的引用有效
         for (auto& entry : m_pipelines)
         {
-            entry.second->Rebuild(m_pipelineCompileCache, attachmentFormats);
+            entry.second->Rebuild(attachmentFormats);
         }
 
         //全部成功才记下新格式：之后再解析的管线也用它
@@ -122,7 +116,6 @@ namespace Doodle
             inserted.first->second->Initialize(
             {
                 .device = *m_pDevice,
-                .pipelineCompileCache = m_pipelineCompileCache,
                 .passUboDescriptorSetLayout = m_passUboDescriptorSetLayout,
                 .pushConstantRange = GetDrawItemDataRange(),
                 .attachmentFormats = m_attachmentFormats,

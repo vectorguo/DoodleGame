@@ -38,27 +38,20 @@ namespace Doodle
             //默认白图的上传借命令管理层的传输池 —— 门面必须先初始化命令管理层
             m_descriptorManager.Initialize(device);
 
-            //驱动编译缓存先建：每次建管线都把它传给 vkCreateGraphicsPipelines
+            //驱动编译缓存先建：管线对象建管线时从静态入口取它，
+            //所以必须排在第一条管线建出来之前
             m_pipelineCompileCache.Initialize(device, {});
 
             //shadow 目前只是骨架：基类按 shadow 的契约建出每帧常量资源，不建管线、不录命令
             m_shadowPass.Initialize(
             {
-                .renderPassInfo =
-                {
-                    .device = device,
-                    .pipelineCompileCache = m_pipelineCompileCache.GetPipelineCache()
-                }
+                .device = device
             });
 
-            //前向 pass：自己建每帧常量资源，再按附件格式与编译缓存建管线表
+            //前向 pass：自己建每帧常量资源，再按附件格式建管线表
             m_forwardPass.Initialize(
             {
-                .renderPassInfo =
-                {
-                    .device = device,
-                    .pipelineCompileCache = m_pipelineCompileCache.GetPipelineCache()
-                },
+                .device = device,
                 .swapChain = swapChain,
                 .depthImages = m_depthImages
             });
