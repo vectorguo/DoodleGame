@@ -17,6 +17,12 @@
 
 namespace Doodle
 {
+    DoodleVulkanPipelineObject::~DoodleVulkanPipelineObject()
+    {
+        //统一销毁入口：显式 Destroy 之后已是空操作，只兜底没走过的路径
+        Destroy();
+    }
+
     void DoodleVulkanPipelineObject::Initialize(const DoodleVulkanPipelineInitInfo& info)
     {
         //输入不合法时什么都不建：先查，再动设备
@@ -32,7 +38,7 @@ namespace Doodle
 
         //布局是管线的输入，先建布局再建管线。中途失败时把已经建出来的收掉，
         //对象回到未初始化状态 —— 持有它的 pass 只在成功之后才收下这个对象，
-        //失败的那份会被直接丢弃，没有人再来调 Destroy
+        //失败的那份会被直接丢弃，析构时 Destroy 是空操作
         try
         {
             CreatePipelineLayout(info.passUboDescriptorSetLayout,
@@ -49,20 +55,6 @@ namespace Doodle
         }
     }
 
-    void DoodleVulkanPipelineObject::Rebuild(const DoodleRenderPassAttachmentFormats& attachmentFormats)
-    {
-        if (m_pDevice == nullptr || m_pipelineLayout == VK_NULL_HANDLE)
-        {
-            throw std::logic_error("graphics pipeline: Rebuild called before Initialize");
-        }
-
-        //布局与附件格式无关，原样保留；只换管线本身，着色器侧输入还是 Initialize 时记下的那份。
-        //新的建出来之前不动旧的：CreateGraphicsPipeline 抛异常时旧管线仍然完好
-        const VkPipeline rebuiltPipeline = CreateGraphicsPipeline(attachmentFormats);
-        DestroyGraphicsPipeline();
-        m_graphicsPipeline = rebuiltPipeline;
-    }
-
     void DoodleVulkanPipelineObject::Destroy()
     {
         if (m_pDevice == nullptr)
@@ -75,6 +67,20 @@ namespace Doodle
         DestroyPipelineLayout();
         m_pShaderPass = nullptr;
         m_pDevice = nullptr;
+    }
+
+    void DoodleVulkanPipelineObject::Rebuild(const DoodleRenderPassAttachmentFormats& attachmentFormats)
+    {
+        if (m_pDevice == nullptr || m_pipelineLayout == VK_NULL_HANDLE)
+        {
+            throw std::logic_error("graphics pipeline: Rebuild called before Initialize");
+        }
+
+        //布局与附件格式无关，原样保留；只换管线本身，着色器侧输入还是 Initialize 时记下的那份。
+        //新的建出来之前不动旧的：CreateGraphicsPipeline 抛异常时旧管线仍然完好
+        const VkPipeline rebuiltPipeline = CreateGraphicsPipeline(attachmentFormats);
+        DestroyGraphicsPipeline();
+        m_graphicsPipeline = rebuiltPipeline;
     }
 
     void DoodleVulkanPipelineObject::ValidateShaderPass(const DoodleShaderPass& shaderPass)

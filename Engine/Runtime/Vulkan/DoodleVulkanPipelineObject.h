@@ -92,6 +92,16 @@ namespace Doodle
     public:
         DoodleVulkanPipelineObject() = default;
 
+        /**
+         * 析构兜底 Destroy
+         *
+         * 显式 Destroy 之后句柄已置空，这里是空操作；初始化成功但没交进任何表的
+         * 对象（比如插入容器失败）在这里回收。前置条件：析构时设备还活着 ——
+         * 显式路径由 DoodleRenderPass::Destroy 先置空保证，兜底路径由渲染管理器
+         * 的成员析构顺序保证（渲染管线先于 Vulkan 后端）
+         */
+        ~DoodleVulkanPipelineObject();
+
         DoodleVulkanPipelineObject(const DoodleVulkanPipelineObject&) = delete;
         DoodleVulkanPipelineObject& operator=(const DoodleVulkanPipelineObject&) = delete;
 
@@ -109,6 +119,13 @@ namespace Doodle
          *       对象回到未初始化状态
          */
         void Initialize(const DoodleVulkanPipelineInitInfo& info);
+
+        /**
+         * 销毁管线与管线布局
+         *
+         * 可以重复调用：句柄为空的部分直接跳过。前置条件：GPU 不再引用这条管线
+         */
+        void Destroy();
 
         /**
          * 换一套附件格式，重建管线本身；管线布局与对象地址不变
@@ -129,13 +146,6 @@ namespace Doodle
          *       Initialize 时给的着色器资产还活着
          */
         void Rebuild(const DoodleRenderPassAttachmentFormats& attachmentFormats);
-
-        /**
-         * 销毁管线与管线布局
-         *
-         * 可以重复调用：句柄为空的部分直接跳过。前置条件：GPU 不再引用这条管线
-         */
-        void Destroy();
 
         /**
          * 管线布局：录制时绑定描述符集、推 push constant 都要用它来解释

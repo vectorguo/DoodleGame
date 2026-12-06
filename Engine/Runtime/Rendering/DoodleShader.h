@@ -164,10 +164,15 @@ namespace Doodle
         /**
          * 取某个 pass 的数据；这个着色器没有该 pass 时返回 nullptr
          *
-         * pass 录制 / 预热时用它向自己的管线表要管线（DoodleRenderPass::ResolvePipeline）。
+         * 预热时用它向自己的管线表要管线（DoodleRenderPass::CreatePipeline）。
          * 返回的指针在 Destroy 之前一直有效。
          */
         [[nodiscard]] const DoodleShaderPass* GetPass(EDoodleRenderPassType pass) const;
+
+        /**
+         * 这个着色器有没有某个 pass 的描述，等价于 GetPass(pass) != nullptr
+         */
+        [[nodiscard]] bool HasPass(EDoodleRenderPassType pass) const;
 
         /**
          * 这个着色器的贴图槽，按 binding 升序；没有声明贴图时为空

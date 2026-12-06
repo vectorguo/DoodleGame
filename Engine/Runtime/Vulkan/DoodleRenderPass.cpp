@@ -25,7 +25,7 @@ namespace Doodle
 
     void DoodleRenderPass::Destroy()
     {
-        //表里的管线是显式 Destroy 的：DoodleVulkanPipelineObject 的析构不收句柄
+        //显式销毁让回收时机确定；析构也会兜底，这里先置空，随后清表触发的析构都是空操作
         DestroyPipelines();
 
         //管线先走：它们的管线布局引用每帧常量的描述符集布局。然后拆本 pass 的常量资源
@@ -36,26 +36,12 @@ namespace Doodle
 
     void DoodleRenderPass::WarmupShaders(const std::vector<const DoodleShader*>& shaders)
     {
-        //只解析 / 创建管线，不录制：把编译代价和失败点放在加载边界上。
-        //与 Render 走同一个 ResolvePipeline，预热过的着色器在第一帧只多一次查表。
-        //队列里只会出现初始化成功的着色器；空指针只可能是调用方传错，
-        //预热不是校验入口，跳过即可
         for (const DoodleShader* pShader : shaders)
         {
-            if (pShader == nullptr)
+            if (pShader != nullptr)
             {
-                continue;
+                CreatePipeline(*pShader);
             }
-
-            //队列里可能有只给别的 pass 用的着色器（例如 shadow-only）；
-            //没有本 pass 数据就跳过，真正的缺失由录制前的解析拦下
-            if (pShader->GetPass(m_passType) == nullptr)
-            {
-                continue;
-            }
-
-            //结果不用：解析本身就会把管线建出来并填进表
-            static_cast<void>(ResolvePipeline(*pShader));
         }
     }
 
@@ -69,74 +55,59 @@ namespace Doodle
         }
 
         //每条管线按自己记下的着色器 pass 数据、用新的附件格式重建；对象不动，交出去的引用有效
-        for (auto& entry : m_pipelines)
+        for (auto& pair : m_pipelines)
         {
-            entry.second->Rebuild(attachmentFormats);
+            pair.second->Rebuild(attachmentFormats);
         }
 
         //全部成功才记下新格式：之后再解析的管线也用它
         m_passAttachmentFormats = attachmentFormats;
     }
 
-    const DoodleVulkanPipelineObject& DoodleRenderPass::ResolvePipeline(const DoodleShader& shader)
+    void DoodleRenderPass::CreatePipeline(const DoodleShader& shader)
     {
-        const auto it = m_pipelines.find(&shader);
-        if (it != m_pipelines.end())
+        //已经有就直接返回：预热队列重复投递同一个着色器时只是一次查表
+        if (m_pipelines.contains(&shader))
         {
-            return *it->second;
+            return;
         }
 
-        const DoodleShaderPass* pPass = shader.GetPass(m_passType);
-        if (pPass == nullptr)
+        //没有本 pass 的描述：队列里可能有别的 pass 专用的着色器，正常跳过。
+        //不抛异常，让「本 pass 用不到」和「建不出来」分开处理
+        const DoodleShaderPass* pShaderPass = shader.GetPass(m_passType);
+        if (pShaderPass == nullptr)
         {
-            throw std::invalid_argument("shader '" + shader.GetAssetPath() + "' has no description for this pass");
+            return;
         }
 
-        return CreatePipeline(shader, *pPass);
-    }
-
-    const DoodleVulkanPipelineObject& DoodleRenderPass::CreatePipeline(const DoodleShader& shader, const DoodleShaderPass& shaderPass)
-    {
-        //每帧常量的描述符集布局在 Initialize 里建好；没有它说明 pass 还没初始化（或已经销毁），
-        //建出来的管线在录制时没有可绑的常量集，不如当场说清楚
-        if (m_passUboDescriptorSetLayout == VK_NULL_HANDLE)
-        {
-            throw std::logic_error("graphics pipeline: pass has no per-frame constants descriptor set layout");
-        }
-
-        //先把条目放进表、再建管线：放表这一步只可能因为内存不足失败，
-        //那时还什么都没建；建管线失败就把刚放进去的条目摘掉 —— 两条失败路径都不留
-        //半截状态，也不会漏掉已经建出来的句柄
-        const auto inserted = m_pipelines.emplace(&shader, std::make_unique<DoodleVulkanPipelineObject>());
-
-        try
+        //先建后收：Initialize 失败时自己收掉已建部分，对象回到未初始化状态；
+        //成功之后才放进表，表里不会出现半截对象。emplace 因内存不足失败时，
+        //持有对象的 unique_ptr 析构，由析构里的 Destroy 兜底回收
+        auto pPipeline = std::make_unique<DoodleVulkanPipelineObject>();
+        pPipeline->Initialize(
         {
             //逐绘制项数据走 push constant：管线布局按契约里的范围声明，
             //派生 pass 录制时的 vkCmdPushConstants 经 GetDrawItemDataRange 取的是同一份
-            inserted.first->second->Initialize(
-            {
-                .device = *m_pDevice,
-                .passUboDescriptorSetLayout = m_passUboDescriptorSetLayout,
-                .pushConstantRange = GetDrawItemDataRange(),
-                .attachmentFormats = m_passAttachmentFormats,
-                .shaderPass = shaderPass
-            });
-        }
-        catch (...)
-        {
-            //Initialize 失败时自己会收掉已建的部分，这里只需要把条目拿走
-            m_pipelines.erase(inserted.first);
-            throw;
-        }
+            .device = *m_pDevice,
+            .passUboDescriptorSetLayout = m_passUboDescriptorSetLayout,
+            .pushConstantRange = GetDrawItemDataRange(),
+            .attachmentFormats = m_passAttachmentFormats,
+            .shaderPass = *pShaderPass
+        });
+        m_pipelines.emplace(&shader, std::move(pPipeline));
+    }
 
-        return *inserted.first->second;
+    const DoodleVulkanPipelineObject* DoodleRenderPass::GetPipeline(const DoodleShader& shader) const
+    {
+        const auto it = m_pipelines.find(&shader);
+        return it != m_pipelines.end() ? it->second.get() : nullptr;
     }
 
     void DoodleRenderPass::DestroyPipelines()
     {
-        for (auto& entry : m_pipelines)
+        for (auto& pair : m_pipelines)
         {
-            entry.second->Destroy();
+            pair.second->Destroy();
         }
         m_pipelines.clear();
     }

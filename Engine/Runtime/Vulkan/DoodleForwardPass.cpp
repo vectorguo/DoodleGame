@@ -12,6 +12,7 @@
 #include "DoodleDepthImages.h"
 #include "DoodleSwapChain.h"
 #include "DoodleVulkanUtils.h"
+#include "Platform/DoodleLog.h"
 #include "Rendering/DoodleCamera.h"
 #include "DoodleForwardPassData.h"
 #include "Rendering/DoodleFrameContext.h"
@@ -86,19 +87,6 @@ namespace Doodle
         if (passContext.materialDescriptorSets.size() != frameContext.drawItems.size())
         {
             throw std::invalid_argument("material descriptor sets must match the number of draw items");
-        }
-
-        //本帧要画的每个材质都必须有 forward 描述，且管线要在录任何命令之前解析好。
-        //缺失或建管线失败都停在这里，避免 vkCmdBeginRendering 之后才抛
-        for (const DoodleDrawItem& drawItem : frameContext.drawItems)
-        {
-            const DoodleShader* pShader = drawItem.pMaterial->GetShader();
-            if (pShader == nullptr)
-            {
-                throw std::logic_error("draw item material has no shader");
-            }
-
-            static_cast<void>(ResolvePipeline(*pShader));
         }
 
         //在录任何命令之前，把本帧的相机 / 光源写进基类的 per-pass UBO。
@@ -195,6 +183,8 @@ namespace Doodle
         bool frameSetBound = false;
         VkDescriptorSet boundMaterialSet = VK_NULL_HANDLE;
         const VkPushConstantRange drawItemDataRange = GetDrawItemDataRange();
+        std::size_t skippedDrawItems = 0;
+        const DoodleShader* pFirstSkippedShader = nullptr;
         for (std::size_t i = 0; i < frameContext.drawItems.size(); ++i)
         {
             const DoodleDrawItem& drawItem = frameContext.drawItems[i];
@@ -206,15 +196,20 @@ namespace Doodle
             const auto& submesh = mesh.GetSubmesh(drawItem.submeshIndex);
             const auto& material = *drawItem.pMaterial;
 
-            //管线按材质的着色器解析：着色器资产常驻，每个着色器在本 pass 只有一条
-            //管线；这里是一次指针查表。同一条管线会连续出现在多个材质上，
-            //只有变了才重绑
+            //管线按材质的着色器查表：着色器资产常驻，每个着色器在本 pass 只有一条
+            //管线；预热过后这里只取不建。取不到说明着色器没有本 pass 的描述
+            //（配置错误），跳过不画，帧末汇总报一次。同一条管线会连续出现在
+            //多个材质上，只有变了才重绑
             const DoodleShader* pShader = material.GetShader();
-            if (pShader == nullptr)
+            const DoodleVulkanPipelineObject* pPipeline = pShader != nullptr ? GetPipeline(*pShader) : nullptr;
+            if (pPipeline == nullptr)
             {
-                throw std::logic_error("draw item material has no shader");
+                if (skippedDrawItems++ == 0)
+                {
+                    pFirstSkippedShader = pShader;
+                }
+                continue;
             }
-            const DoodleVulkanPipelineObject* pPipeline = &ResolvePipeline(*pShader);
             if (pPipeline != pBoundPipeline)
             {
                 vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->GetGraphicsPipeline());
@@ -318,6 +313,17 @@ namespace Doodle
                              submesh.firstIndex,
                              0,
                              0);
+        }
+
+        //缺失的绘制项已经跳过。正常配置下预热保证管线都在，走到这里有缺失说明
+        //着色器没有本 pass 的描述（配置错误）。每帧汇总一条，不逐项刷屏
+        if (skippedDrawItems > 0)
+        {
+            const std::string message =
+                "forward pass skipped " + std::to_string(skippedDrawItems) + " draw item(s): shader '" +
+                (pFirstSkippedShader != nullptr ? pFirstSkippedShader->GetAssetPath() : std::string("<none>")) +
+                "' has no forward pass description";
+            Log::Error(message.c_str());
         }
 
         //结束渲染

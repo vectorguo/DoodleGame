@@ -136,6 +136,11 @@ namespace Doodle
         return &it->second;
     }
 
+    bool DoodleShader::HasPass(const EDoodleRenderPassType pass) const
+    {
+        return m_passes.contains(pass);
+    }
+
     void DoodleShader::ReflectStage(const std::vector<std::byte>& bytecode,
                                     const VkShaderStageFlagBits expectedStage,
                                     std::vector<ReflectedBinding>& bindings,

@@ -12,7 +12,6 @@
 #include "DoodleGraphicsBuffer.h"
 #include "DoodleRenderPassAttachmentFormats.h"
 #include "DoodleRenderPassLayout.h"
-#include "DoodleShaderPass.h"
 #include "DoodleVulkanConfig.h"
 #include "DoodleVulkanPipelineObject.h"
 
@@ -54,7 +53,7 @@ namespace Doodle
      * 构造时报上自己的类型，负责自己的附件与 Render 录制，并按自己的附件报出格式
      * （GetAttachmentFormats：颜色 / 深度附件格式与采样数）；基类构造时按类型绑定 DoodleRenderPassLayout，
      * 负责每个 pass 一份的每帧常量（UBO / 描述符集）与逐绘制项数据范围，以及「着色器 → 管线」
-     * 的解析、查找、持有与按附件格式原地重建。
+     * 的创建、查找、持有与按附件格式原地重建。
      *
      * **附件格式**：真相在派生类的附件来源里，派生类通过 GetAttachmentFormats 报。
      * 基类记一份表里管线建的时候用的（m_attachmentFormats）：Initialize 时问一次记下，之后新建的
@@ -63,7 +62,7 @@ namespace Doodle
      *
      * **每个着色器在本 pass 一条管线**：键是着色器资产指针。渲染状态、顶点 / 实例
      * 格式、set 1 布局都是着色器描述的一部分，一个着色器在一个 pass 只有一份描述，
-     * 不存在同一着色器要多条管线的情况。多个材质共用同一个着色器时，ResolvePipeline
+     * 不存在同一着色器要多条管线的情况。多个材质共用同一个着色器时，GetPipeline
      * 返回同一条管线；材质之间不同的是 set 1 与逐绘制项数据，不是管线。
      *
      * **按资产指针做键的前提**：着色器资产常驻，地址稳定（见 DoodleShader 的类注释）。
@@ -75,9 +74,9 @@ namespace Doodle
      * 管理器先于渲染器销毁，那之后只剩 Destroy，不会再重建。以后卸载着色器时，
      * 要先把它的管线从各 pass 的表里拆掉，再销毁资产。
      *
-     * **管线对象稳定**：每条管线单独堆上分配（unique_ptr），ResolvePipeline 返回的
-     * 引用在 Destroy 之前一直有效。附件格式变化时 OnAttachmentsRecreated 原地重建，
-     * 交出去的引用照样有效。
+     * **管线对象稳定**：每条管线单独堆上分配（unique_ptr），GetPipeline 返回的
+     * 指针在 Destroy 之前一直有效。附件格式变化时 OnAttachmentsRecreated 原地重建，
+     * 交出去的指针照样有效。
      *
      * **常驻，不淘汰**：管线数量等于本 pass 有描述的着色器数量，与世界多大无关，
      * 没有回收的必要。着色器资产同样常驻：大世界流式加载时卸载的是网格、贴图和
@@ -148,15 +147,14 @@ namespace Doodle
          * 只解析管线，不碰附件、描述符集与命令缓冲。
          *
          * 单位是着色器而不是绘制项：每个着色器在本 pass 只有一条管线，
-         * 与绘制项数量无关。默认实现按着色器解析本 pass 的管线（与录制共用
-         * ResolvePipeline，预热过的着色器在录制时只剩一次查表），没有本 pass
-         * 描述的着色器跳过 —— 队列里可能有别的 pass 专用的着色器。还不能建管线的
-         * pass（附件格式未定）覆盖成空实现；要按网格或深度状态解析的 pass，
-         * 由那个 pass 自己覆盖。
+         * 与绘制项数量无关。默认实现按着色器创建本 pass 的管线（CreatePipeline，
+         * 已有即返回），没有本 pass 描述的着色器由它返回空、这里跳过 ——
+         * 队列里可能有别的 pass 专用的着色器。还不能建管线的 pass（附件格式未定）
+         * 覆盖成空实现；要按网格或深度状态创建管线的 pass，由那个 pass 自己覆盖。
          *
          * @param shaders 刚初始化成功、管线还没建的着色器
          *
-         * @throw 管线建不出来时向上抛（与 ResolvePipeline 同口径），由渲染管理器
+         * @throw 管线建不出来时向上抛（与 CreatePipeline 同口径），由渲染管理器
          *        在取帧之前抛给应用
          *
          * @note 可重复调用；已经建过的管线不会重建。前置条件：已初始化、未 Destroy
@@ -201,16 +199,28 @@ namespace Doodle
         void Initialize(const DoodleVulkanDevice& device);
 
         /**
-         * 取某个着色器在本 pass 里的管线；没解析过就建一条
+         * 确保某个着色器在本 pass 有管线；已经有就什么都不做
+         *
+         * 只由预热路径（WarmupShaders）调用：会建管线、可能抛异常，必须发生在
+         * 录制任何命令之前。着色器没有本 pass 的描述时直接返回 —— 队列里
+         * 可能有别的 pass 专用的着色器，这是正常情况，不是错误。
+         *
+         * @throw 同 DoodleVulkanPipelineObject::Initialize：描述不合法或管线
+         *        建不出来，失败时表里不留任何东西
+         */
+        void CreatePipeline(const DoodleShader& shader);
+
+        /**
+         * 取某个着色器在本 pass 的管线；没建过时返回 nullptr，不建
+         *
+         * 录制路径只走这里：纯查表、不创建、不抛。稳态下管线在着色器加载后
+         * 已经由 WarmupShaders 建好，未命中说明这个着色器没有本 pass 的描述
+         * （配置错误，或本就不该在本 pass 里画），由调用方决定跳过还是报告。
          *
          * 键是着色器资产。资产常驻、地址稳定（见类注释），表的大小只跟着着色器
-         * 数量走；OnAttachmentsRecreated 原地重建不改变管线对象地址，已返回的引用一直有效。
-         *
-         * @throw std::invalid_argument 着色器没有本 pass 的描述；其余同
-         *        DoodleVulkanPipelineObject::Initialize（描述不合法或管线建不出来，
-         *        失败时表里不留任何东西）
+         * 数量走；OnAttachmentsRecreated 原地重建不改变管线对象地址，已返回的指针一直有效。
          */
-        [[nodiscard]] const DoodleVulkanPipelineObject& ResolvePipeline(const DoodleShader& shader);
+        [[nodiscard]] const DoodleVulkanPipelineObject* GetPipeline(const DoodleShader& shader) const;
 
         /**
          * 把每帧常量写进这一帧对应的 UBO
@@ -255,14 +265,6 @@ namespace Doodle
         }
 
     private:
-        /**
-         * 建一条管线并插进表里
-         *
-         * 只由 ResolvePipeline 在未命中时调用。shaderPass 是着色器资产里的那份，
-         * 管线记下它的地址。失败时把刚插入的条目摘掉再抛
-         */
-        [[nodiscard]] const DoodleVulkanPipelineObject& CreatePipeline(const DoodleShader& shader, const DoodleShaderPass& shaderPass);
-
         /**
          * 销毁表里的每条管线并清空
          */

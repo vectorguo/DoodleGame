@@ -7,7 +7,6 @@
 
 #include "DoodleRenderManager.h"
 
-#include "../Platform/DoodleWindow.h"
 #include "Rendering/DoodleCamera.h"
 
 namespace Doodle
