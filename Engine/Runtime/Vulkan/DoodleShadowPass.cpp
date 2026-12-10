@@ -20,6 +20,11 @@ namespace Doodle
         //实现顺序见类注释；在此之前本 pass 只占编排位置，不往命令缓冲里录任何东西
     }
 
+    void DoodleShadowPass::UpdatePassUbo(const DoodleFrameContext&)
+    {
+        //光空间矩阵尚未实现，暂时没有每帧常量要写
+    }
+
     void DoodleShadowPass::WarmupShaders(const std::vector<const DoodleShader*>&)
     {
         //shadow map 还没建，管线要声明的深度格式还没定，不能建 shadow 管线。

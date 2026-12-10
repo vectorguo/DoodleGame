@@ -6,15 +6,13 @@
 //
 
 #include "DoodleForwardPass.h"
-
-#include <stdexcept>
+#include "DoodleForwardPassData.h"
 
 #include "DoodleDepthImages.h"
 #include "DoodleSwapChain.h"
 #include "DoodleVulkanUtils.h"
 #include "Platform/DoodleLog.h"
 #include "Rendering/DoodleCamera.h"
-#include "DoodleForwardPassData.h"
 #include "Rendering/DoodleFrameContext.h"
 #include "Rendering/DoodleLight.h"
 #include "Rendering/DoodleMaterial.h"
@@ -28,56 +26,8 @@ namespace Doodle
         m_pSwapChain = &info.swapChain;
         m_pDepthImages = &info.depthImages;
 
-        //每帧常量与逐绘制项数据范围由基类按 forward 的契约自己取。附件格式不用交：
-        //基类在 Initialize 里按上面这两个附件来源问一次（GetAttachmentFormats），所以要先绑好再调
+        //调用基类初始化
         DoodleRenderPass::Initialize(info.device);
-    }
-
-    void DoodleForwardPass::UpdatePassUbo(const DoodleFrameContext& context)
-    {
-        DoodleForwardPassUbo ubo;
-
-        //view 由相机从宿主 Transform 现算：相机不存位置 / 朝向，
-        //移动它所在的对象，画面自然跟着变
-        ubo.view = context.camera.GetViewMatrix();
-
-        //每帧重新读交换链尺寸：窗口缩放后宽高比自动正确，
-        //描述符集与 UBO 对象本身都不需要重建
-        const auto extent = m_pSwapChain->GetImageExtent();
-        const auto preTransform = m_pSwapChain->GetPreTransform();
-
-        //宽高比要用**用户看到的那一组**。交换链做了预旋转时，图像宽高和显示方向是对调的，
-        //所以这里再对调回来 —— 透视必须按显示方向算，算完再转，才是同一份画面。
-        //
-        //Y 翻转已经在 GetProjectionMatrix 里做完；这里拿到的 proj 是「显示方向 +
-        //Vulkan 裁剪空间」的结果
-        ubo.proj = context.camera.GetProjectionMatrix(DoodleVulkanUtils::GetDisplayAspect(extent, preTransform));
-
-        //最后把整幅画面转到图像自己的朝向上。桌面拿到的是 IDENTITY，这一乘是单位阵。
-        //
-        //必须排在 Y 翻转之后、作为投影的最后一步左乘：Y 翻转负责换成 Vulkan 的 NDC，
-        //预旋转是在 Vulkan 的 NDC 里做的。顺序一换，Android 上会静默变形
-        ubo.proj = DoodleVulkanUtils::MakePreRotation(preTransform) * ubo.proj;
-
-        //主光源：方向取组件宿主 Transform 的前向，颜色乘上强度。
-        //方向已经是单位向量（DoodleLight::GetDirection 负责），这里不再归一化
-        //
-        //没有启用的光源时写零颜色：片元着色器只剩环境项，画面偏暗但仍是
-        //同一份着色逻辑。方向填一个固定值只是让 UBO 内容确定，不参与可见结果
-        if (context.pLight != nullptr)
-        {
-            ubo.lightDirection = glm::vec4(context.pLight->GetDirection(), 0.0f);
-            ubo.lightColor = glm::vec4(context.pLight->GetColor() * context.pLight->GetIntensity(), 0.0f);
-        }
-        else
-        {
-            ubo.lightDirection = glm::vec4(0.0f, 0.0f, -1.0f, 0.0f);
-            ubo.lightColor = glm::vec4(0.0f);
-        }
-
-        //HOST_COHERENT 保证不需要手动 flush；下一次 vkQueueSubmit 之后再读取时，
-        //这份写入对 GPU 可见。写入位置已在调用处保证：帧栅栏之后、录制之前
-        WritePassUbo(context.frameIndex, &ubo, sizeof(ubo));
     }
 
     void DoodleForwardPass::Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext)
@@ -89,13 +39,9 @@ namespace Doodle
             throw std::invalid_argument("material descriptor sets must match the number of draw items");
         }
 
-        //在录任何命令之前，把本帧的相机 / 光源写进基类的 per-pass UBO。
-        //调用位置由 DoodleRenderPipeline 保证在 BeginFrame 的帧栅栏之后
-        UpdatePassUbo(frameContext);
-
         const VkCommandBuffer commandBuffer = frameContext.commandBuffer;
         const VkExtent2D imageExtent = m_pSwapChain->GetImageExtent();
-        const VkDescriptorSet passUboDescriptorSet = GetPassUboDescriptorSet(frameContext.frameIndex);
+        const VkDescriptorSet passUboDescriptorSet = m_passUboDescriptorSets[frameContext.frameIndex];
 
         //取图之后、开画之前：颜色与深度各转一次布局。
         //原来是渲染通道入口自动做的（连同转换时机），动态渲染之后两件事都归 pass
@@ -182,7 +128,7 @@ namespace Doodle
         const DoodleVulkanPipelineObject* pBoundPipeline = nullptr;
         bool frameSetBound = false;
         VkDescriptorSet boundMaterialSet = VK_NULL_HANDLE;
-        const VkPushConstantRange drawItemDataRange = GetDrawItemDataRange();
+        const VkPushConstantRange drawItemDataRange = m_passLayout.drawItemDataRange;
         std::size_t skippedDrawItems = 0;
         const DoodleShader* pFirstSkippedShader = nullptr;
         for (std::size_t i = 0; i < frameContext.drawItems.size(); ++i)
@@ -308,11 +254,11 @@ namespace Doodle
             //后两个参数 vertexOffset / firstInstance 仍为 0：子网格共用同一份顶点
             //缓冲，顶点偏移已经由索引值本身表达；本项目也不做实例化
             vkCmdDrawIndexed(commandBuffer,
-                             submesh.indexCount,
-                             1,
-                             submesh.firstIndex,
-                             0,
-                             0);
+                submesh.indexCount,
+                1,
+                submesh.firstIndex,
+                0,
+                0);
         }
 
         //缺失的绘制项已经跳过。正常配置下预热保证管线都在，走到这里有缺失说明
@@ -331,6 +277,53 @@ namespace Doodle
 
         //画完、交回呈现引擎之前：转回呈现布局 —— 原来是渲染通道 finalLayout 的活
         RecordImageTransitionToPresent(frameContext);
+    }
+
+    void DoodleForwardPass::UpdatePassUbo(const DoodleFrameContext& frameContext)
+    {
+        DoodleForwardPassUbo ubo;
+
+        //view 由相机从宿主 Transform 现算：相机不存位置 / 朝向，
+        //移动它所在的对象，画面自然跟着变
+        ubo.view = frameContext.camera.GetViewMatrix();
+
+        //每帧重新读交换链尺寸：窗口缩放后宽高比自动正确，
+        //描述符集与 UBO 对象本身都不需要重建
+        const auto extent = m_pSwapChain->GetImageExtent();
+        const auto preTransform = m_pSwapChain->GetPreTransform();
+
+        //宽高比要用**用户看到的那一组**。交换链做了预旋转时，图像宽高和显示方向是对调的，
+        //所以这里再对调回来 —— 透视必须按显示方向算，算完再转，才是同一份画面。
+        //
+        //Y 翻转已经在 GetProjectionMatrix 里做完；这里拿到的 proj 是「显示方向 +
+        //Vulkan 裁剪空间」的结果
+        ubo.proj = frameContext.camera.GetProjectionMatrix(DoodleVulkanUtils::GetDisplayAspect(extent, preTransform));
+
+        //最后把整幅画面转到图像自己的朝向上。桌面拿到的是 IDENTITY，这一乘是单位阵。
+        //
+        //必须排在 Y 翻转之后、作为投影的最后一步左乘：Y 翻转负责换成 Vulkan 的 NDC，
+        //预旋转是在 Vulkan 的 NDC 里做的。顺序一换，Android 上会静默变形
+        ubo.proj = DoodleVulkanUtils::MakePreRotation(preTransform) * ubo.proj;
+
+        //主光源：方向取组件宿主 Transform 的前向，颜色乘上强度。
+        //方向已经是单位向量（DoodleLight::GetDirection 负责），这里不再归一化
+        //
+        //没有启用的光源时写零颜色：片元着色器只剩环境项，画面偏暗但仍是
+        //同一份着色逻辑。方向填一个固定值只是让 UBO 内容确定，不参与可见结果
+        if (frameContext.pLight != nullptr)
+        {
+            ubo.lightDirection = glm::vec4(frameContext.pLight->GetDirection(), 0.0f);
+            ubo.lightColor = glm::vec4(frameContext.pLight->GetColor() * frameContext.pLight->GetIntensity(), 0.0f);
+        }
+        else
+        {
+            ubo.lightDirection = glm::vec4(0.0f, 0.0f, -1.0f, 0.0f);
+            ubo.lightColor = glm::vec4(0.0f);
+        }
+
+        //HOST_COHERENT 保证不需要手动 flush；下一次 vkQueueSubmit 之后再读取时，
+        //这份写入对 GPU 可见。写入位置已在调用处保证：帧栅栏之后、录制之前
+        m_passUbos[frameContext.frameIndex].Write(&ubo, sizeof(ubo));
     }
 
     DoodleRenderPassAttachmentFormats DoodleForwardPass::GetAttachmentFormats() const

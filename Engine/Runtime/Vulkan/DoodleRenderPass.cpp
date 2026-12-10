@@ -34,6 +34,18 @@ namespace Doodle
         m_pDevice = nullptr;
     }
 
+    void DoodleRenderPass::PreRender(const DoodleFrameContext& frameContext)
+    {
+        //帧栅栏之后、录制之前：先把本帧的每帧常量写好
+        UpdatePassUbo(frameContext);
+    }
+
+    void DoodleRenderPass::PostRender(const DoodleFrameContext& frameContext)
+    {
+        //预留：本 pass 录制之后的每帧收尾，现在没有要做的事
+        (void)frameContext;
+    }
+
     void DoodleRenderPass::WarmupShaders(const std::vector<const DoodleShader*>& shaders)
     {
         for (const DoodleShader* pShader : shaders)
@@ -87,10 +99,10 @@ namespace Doodle
         pPipeline->Initialize(
         {
             //逐绘制项数据走 push constant：管线布局按契约里的范围声明，
-            //派生 pass 录制时的 vkCmdPushConstants 经 GetDrawItemDataRange 取的是同一份
+            //派生 pass 录制时的 vkCmdPushConstants 读 m_passLayout.drawItemDataRange，是同一份
             .device = *m_pDevice,
             .passUboDescriptorSetLayout = m_passUboDescriptorSetLayout,
-            .pushConstantRange = GetDrawItemDataRange(),
+            .pushConstantRange = m_passLayout.drawItemDataRange,
             .attachmentFormats = m_passAttachmentFormats,
             .shaderPass = *pShaderPass
         });

@@ -27,8 +27,6 @@ namespace Doodle
         m_pDevice = &device;
         m_pSwapChain = &swapChain;
 
-        //启动失败时收敛到空状态：Destroy 对每一层都是幂等的，
-        //避免半截资源留在渲染管理器外面
         try
         {
             //深度图按交换链尺寸建。前向 pass 只吃它的格式，不吃对象本身
@@ -42,13 +40,13 @@ namespace Doodle
             //所以必须排在第一条管线建出来之前
             m_pipelineCompileCache.Initialize(device, {});
 
-            //shadow 目前只是骨架：基类按 shadow 的契约建出每帧常量资源，不建管线、不录命令
+            //初始化ShadowPass
             m_shadowPass.Initialize(
             {
                 .device = device
             });
 
-            //前向 pass：自己建每帧常量资源，再按附件格式建管线表
+            //初始化ForwardPass
             m_forwardPass.Initialize(
             {
                 .device = device,
@@ -101,10 +99,13 @@ namespace Doodle
         };
 
         //按渲染顺序把每个 pass 录进同一条命令缓冲；pass 自己的附件与每帧常量
-        //由各自的 pass 负责
+        //由各自的 pass 负责。每个 pass 依次 PreRender（写本帧常量）→ Render（录命令）→
+        //PostRender（收尾）：本函数在 BeginFrame 的帧栅栏之后调用，这一帧的 UBO 已不再被 GPU 读
         for (auto* pRenderPass : GetRenderPasses())
         {
+            pRenderPass->PreRender(frameContext);
             pRenderPass->Render(frameContext, passContext);
+            pRenderPass->PostRender(frameContext);
         }
     }
 

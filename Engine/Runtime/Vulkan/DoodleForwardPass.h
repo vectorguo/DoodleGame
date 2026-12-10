@@ -78,12 +78,20 @@ namespace Doodle
          * set 1 跟着失效。本 pass 内的所有管线共用每帧常量的描述符集布局与 push 范围，
          * 换管线不必重绑每帧常量。
          *
-         * 本帧的相机 / 光源常量在录任何命令之前写进基类的 per-pass UBO；
-         * 调用位置由 DoodleRenderPipeline 保证在帧栅栏之后。
+         * 本帧的相机 / 光源常量已由 UpdatePassUbo 写好（基类 PreRender 先于本函数调它）
          */
         void Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) override;
 
     protected:
+        /**
+         * 把本帧的 view / proj 与主光源写进基类的 per-pass UBO
+         *
+         * 投影要按交换链的显示方向算宽高比，再左乘预旋转（细节见实现处注释）
+         *
+         * @param frameContext 本帧上下文，只取其中的相机、光源与帧索引
+         */
+        void UpdatePassUbo(const DoodleFrameContext& frameContext) override;
+
         /**
          * 前向 pass 的附件格式：颜色格式取自交换链、深度格式取自深度图组
          *
@@ -93,15 +101,6 @@ namespace Doodle
         [[nodiscard]] DoodleRenderPassAttachmentFormats GetAttachmentFormats() const override;
 
     private:
-        /**
-         * 把本帧的 view / proj 与主光源写进基类的 per-pass UBO
-         *
-         * 调用位置与投影的推导细节见 Render 的注释；本函数只负责填数据与写入
-         *
-         * @param frameContext 本帧上下文，只取其中的相机与光源
-         */
-        void UpdatePassUbo(const DoodleFrameContext& frameContext);
-
         /**
          * 录一次布局转换：取图之后、开画之前，把交换链图像转成颜色附件布局
          */

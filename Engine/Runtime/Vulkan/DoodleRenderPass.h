@@ -139,6 +139,35 @@ namespace Doodle
         virtual void Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) = 0;
 
         /**
+         * 本 pass 录制之前的每帧准备：写本帧的每帧常量（UpdatePassUbo）
+         *
+         * 由 DoodleRenderPipeline 在每个 pass 的 Render 之前调用，位置在 BeginFrame 的
+         * 帧栅栏之后 —— 栅栏保证这一帧的 UBO 不再被 GPU 读。不录任何命令。
+         *
+         * 非虚：调用时机与必做的步骤由基类定，派生类只实现其中的钩子（同 Initialize →
+         * GetAttachmentFormats 的分工）。与 PostRender 成对，命名取 Pre / Post 而不是
+         * Begin / End：Begin / End 在本工程指要配对收尾的作用域（BeginFrame / EndFrame、
+         * BeginTransferCommand / EndTransferCommand），也容易和 Render 里的
+         * vkCmdBeginRendering 混淆；这两个只是 Render 前后各一步，不开任何作用域。
+         *
+         * @param frameContext 整帧的输入与状态；只在本次调用期间有效
+         */
+        void PreRender(const DoodleFrameContext& frameContext);
+
+        /**
+         * 本 pass 录制之后的每帧收尾，与 PreRender 成对
+         *
+         * 由 DoodleRenderPipeline 在每个 pass 的 Render 之后、EndFrame 之前调用。
+         * 现在没有要做的事，是预留的位置：以后每个 pass 录完都要做的固定步骤放这里，
+         * 需要派生类参与时在这里调一个 protected 钩子，不改 pipeline 的调用。
+         *
+         * Render 抛异常时不会调到这里：不要依赖它释放 PreRender 拿到的东西。
+         *
+         * @param frameContext 整帧的输入与状态；只在本次调用期间有效
+         */
+        void PostRender(const DoodleFrameContext& frameContext);
+
+        /**
          * 预先建出这批着色器在这个 pass 里会用到的管线，不录任何命令
          *
          * 由 DoodleRenderPipeline 在取帧之前每帧调用，输入是待预热队列
@@ -223,18 +252,15 @@ namespace Doodle
         [[nodiscard]] const DoodleVulkanPipelineObject* GetPipeline(const DoodleShader& shader) const;
 
         /**
-         * 把每帧常量写进这一帧对应的 UBO
+         * 把本帧的每帧常量写进这一帧对应的 per-pass UBO（m_passUbos[frameIndex].Write）
          *
-         * 调用位置必须在帧栅栏之后、本 pass 录制之前（见各 pass 的 Render）。
+         * 只由 PreRender 调用，时机见那里：帧栅栏之后、本 pass 录制之前，所以这一帧的 UBO
+         * 只能在这里写。每个 pass 写什么由派生类决定；基类给每个 pass 都建了 UBO，所以是
+         * 纯虚 —— 暂时没有常量要写的 pass 显式给空实现。
          *
-         * @param frameIndex 在途帧索引
-         * @param pData 源数据
-         * @param size 字节数，不得超过创建时的大小
+         * @param frameContext 整帧的输入与状态；只在本次调用期间有效
          */
-        void WritePassUbo(const uint32_t frameIndex, const void* pData, const VkDeviceSize size)
-        {
-            m_passUbos[frameIndex].Write(pData, size);
-        }
+        virtual void UpdatePassUbo(const DoodleFrameContext& frameContext) = 0;
 
         /**
          * 本 pass 的颜色 / 深度附件格式与采样数，由派生类按自己的附件现取
@@ -245,24 +271,6 @@ namespace Doodle
          * 返回占位值
          */
         [[nodiscard]] virtual DoodleRenderPassAttachmentFormats GetAttachmentFormats() const = 0;
-
-        /**
-         * 本 pass 逐绘制项数据的范围：录制时 vkCmdPushConstants 用它
-         *
-         * 取构造时按 pass 类型绑定的契约；建管线布局用的也是这一份
-         */
-        [[nodiscard]] VkPushConstantRange GetDrawItemDataRange() const
-        {
-            return m_passLayout.drawItemDataRange;
-        }
-
-        /**
-         * 本帧要用的每帧常量描述符集：派生 pass 在绘制前绑定它
-         */
-        [[nodiscard]] VkDescriptorSet GetPassUboDescriptorSet(const uint32_t frameIndex) const
-        {
-            return m_passUboDescriptorSets[frameIndex];
-        }
 
     private:
         /**
@@ -296,14 +304,33 @@ namespace Doodle
         const EDoodleRenderPassType m_passType;
 
         /**
+         * 管线表：着色器 → 本 pass 的管线
+         *
+         * 键是着色器资产指针：资产常驻、地址稳定（见类注释），规模只跟着着色器
+         * 数量走。管线原地重建不改变对象地址，已返回的引用一直有效；Destroy 时
+         * 连同条目一起清空
+         */
+        std::unordered_map<const DoodleShader*, std::unique_ptr<DoodleVulkanPipelineObject>> m_pipelines;
+
+    protected:
+        //以下字段派生 pass 直接访问。声明顺序即初始化顺序，不要把它们挪出这一段。
+        //派生类只读或按下面各条注释的约定使用：句柄与 UBO 的创建 / 销毁、附件格式的更新都归基类，
+        //派生类不要改写
+
+        /**
          * 本 pass 的契约；构造时按 pass 类型从 GetRenderPassLayout 取，
          * 指向进程生命期的静态对象，不持有
+         *
+         * 派生 pass 录制时 vkCmdPushConstants 用其中的 drawItemDataRange；
+         * 基类建管线布局用的也是这一份
          */
         const DoodleRenderPassLayout& m_passLayout;
 
         /**
          * 表里管线建的时候用的附件格式与采样数：Initialize 时按 GetAttachmentFormats 记下，
          * 新建的管线都按它建；格式变了，OnAttachmentsRecreated 把管线全部重建成功后才换
+         *
+         * 派生类只读：自己改它会让记录和表里的管线对不上
          */
         DoodleRenderPassAttachmentFormats m_passAttachmentFormats;
 
@@ -311,7 +338,10 @@ namespace Doodle
          * 每帧常量的 UBO：本 pass 每在途帧一块，HostWritable 类型
          *
          * 不随交换链重建：窗口缩放只改投影矩阵的内容，不改缓冲对象。
-         * 数量必须与 MAX_FRAMES_IN_FLIGHT 一致
+         * 数量必须与 MAX_FRAMES_IN_FLIGHT 一致。
+         *
+         * 派生类只在 UpdatePassUbo 里按 frameIndex 写（Write，字节数不得超过创建时的大小）；
+         * 其他时候写会和 GPU 正在读的那一帧冲突
          */
         std::array<DoodleGraphicsBuffer, MAX_FRAMES_IN_FLIGHT> m_passUbos;
 
@@ -327,16 +357,9 @@ namespace Doodle
 
         /**
          * 每帧常量的描述符集：每在途帧一个，各自把该帧的 UBO 接到 binding 0
+         *
+         * 派生 pass 录制时按 frameIndex 取本帧那一个，在绘制前绑定
          */
         std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_passUboDescriptorSets{};
-
-        /**
-         * 管线表：着色器 → 本 pass 的管线
-         *
-         * 键是着色器资产指针：资产常驻、地址稳定（见类注释），规模只跟着着色器
-         * 数量走。管线原地重建不改变对象地址，已返回的引用一直有效；Destroy 时
-         * 连同条目一起清空
-         */
-        std::unordered_map<const DoodleShader*, std::unique_ptr<DoodleVulkanPipelineObject>> m_pipelines;
     };
 }

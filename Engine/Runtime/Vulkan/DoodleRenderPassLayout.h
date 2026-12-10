@@ -41,7 +41,7 @@ namespace Doodle
      * - DoodleShader::Initialize 反射完 SPIR-V 后，按它核对每个 pass 的每帧常量与 push constant；
      * - DoodleRenderPass 在构造时按自己的 pass 类型取它并记下引用：Initialize 建本 pass
      *   每帧常量的 UBO / 描述符集布局 / 池 / 集合；建管线布局与录制时的 vkCmdPushConstants
-     *   都读 drawItemDataRange（GetDrawItemDataRange）。
+     *   都读 drawItemDataRange（DoodleRenderPass::m_passLayout）。
      *
      * 它也是 pass 与着色器之间的契约：一个查着色器、一个建资源，两边认同一份定义；
      * 加 shadow / post 时不会出现某处还写着前一个 pass 的绑定形状。

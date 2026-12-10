@@ -36,7 +36,7 @@ namespace Doodle
      * - 每帧常量的 UBO / 描述符集布局 / 集合已由基类按 shadow 的契约建好
      *   （DoodleShadowPassUbo 大小），但还没有人往里写；
      * - 不建 shadow map 深度图，深度格式未定，所以也不建 shadow 管线；
-     * - Render / WarmupShaders 是显式空实现。
+     * - Render / UpdatePassUbo / WarmupShaders 是显式空实现。
      *
      * 真正实现时按顺序接：shadow 深度目标（固定尺寸、可采样）→ 真实深度格式 →
      * 写入每帧常量（光空间矩阵）→ 逐投射物绘制（alpha 镂空用材质的 set 1，
@@ -79,6 +79,14 @@ namespace Doodle
         void WarmupShaders(const std::vector<const DoodleShader*>& shaders) override;
 
     protected:
+        /**
+         * 写阴影 pass 的每帧常量
+         *
+         * 本次是空操作：光空间矩阵还没有人算，UBO 保持未写。真正实现时在这里填
+         * DoodleShadowPassUbo 并写进 m_passUbos[frameIndex]。
+         */
+        void UpdatePassUbo(const DoodleFrameContext& frameContext) override;
+
         /**
          * 阴影 pass 的附件格式：没有颜色附件，深度格式等 shadow map 落地后再定
          *
