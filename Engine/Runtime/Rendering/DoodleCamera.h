@@ -79,9 +79,9 @@ namespace Doodle
      * 通过 GameObject::AddComponent<DoodleCamera>() 创建；直接构造后指望算 view
      * 会拿到空宿主，是错误用法。
      *
-     * 交换链预旋转不在这里。投影只负责「显示方向 + Vulkan 裁剪空间」，
-     * 预旋转是把算好的画面转到交换链图像朝向的最后一步，由渲染门面左乘
-     * （见 DoodleForwardPass::UpdatePassUbo）—— 两者顺序不能换。
+     * 投影直接给最终结果：「显示方向的投影 → Vulkan Y 翻转 → 显示→图像旋转」三步都在
+     * GetProjectionMatrix 里做完，宽高比与显示→图像旋转取自同一份 DoodleScreen 快照。
+     * 渲染门面拿到就直接写进 UBO，不再自己补任何一步。
      */
     class DoodleCamera final : public DoodleComponent
     {
@@ -181,20 +181,23 @@ namespace Doodle
         [[nodiscard]] glm::mat4 GetViewMatrix() const;
 
         /**
-         * 按显示方向的宽高比生成投影矩阵
+         * 生成最终投影矩阵，可直接写进 UBO
          *
-         * 只做投影 + Vulkan 的 Y 翻转，不含交换链预旋转。宽高比必须由调用方
-         * 按**显示方向**算好（交换链 90/270 时与图像宽高的关系是对调的），
-         * 见 DoodleVulkanUtils::GetDisplayAspect。
+         * 依次是：按显示方向的宽高比投影 → Vulkan 的 Y 翻转 → 左乘显示→图像旋转。
+         * 宽高比与显示→图像旋转都取自 DoodleScreen 的本帧快照（同一次刷新、同一个交换链），
+         * 宽高比已经是**显示方向**（用户看到的方向）的值。与 Unity 的 Camera.aspect
+         * 默认跟随 Screen 一致；还没有渲染到纹理的相机，所以不提供单独覆盖宽高比的入口。
          *
          * 投影方式由 GetProjectionType 决定：
          * - Perspective：用垂直 FOV 生成透视投影；
-         * - Orthographic：用正交半高生成平行投影，宽度按 aspect 展开，
+         * - Orthographic：用正交半高生成平行投影，宽度按宽高比展开，
          *   没有近大远小。
          *
-         * @param aspect 显示方向的 width / height
+         * @note 结果是交换链**图像方向**的裁剪空间。桌面上显示→图像旋转是单位阵，与显示方向
+         *       相同；Android 横屏时不同。以后做屏幕坐标反投影（触摸点 → 世界射线）时，
+         *       屏幕坐标是显示方向的，要用不含显示→图像旋转的那一份，届时再拆出来
          */
-        [[nodiscard]] glm::mat4 GetProjectionMatrix(const float aspect) const;
+        [[nodiscard]] glm::mat4 GetProjectionMatrix() const;
 
         /**
          * 当前投影方式

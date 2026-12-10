@@ -122,6 +122,8 @@ set(DOODLE_SHARED_SOURCES
     Engine/Runtime/Platform/DoodleApplication.cpp
     Engine/Runtime/Platform/DoodleApplication.h
     Engine/Runtime/Platform/DoodleLog.h
+    Engine/Runtime/Platform/DoodleScreen.cpp
+    Engine/Runtime/Platform/DoodleScreen.h
     Engine/Runtime/Math/DoodleMath.cpp
     Engine/Runtime/Math/DoodleMath.h
     Engine/Runtime/Math/DoodleColor.h

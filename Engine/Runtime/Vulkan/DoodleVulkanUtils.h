@@ -41,30 +41,16 @@ namespace Doodle
         [[nodiscard]] static bool SwapsExtent(VkSurfaceTransformFlagBitsKHR transform);
 
         /**
-         * 按**显示方向**算宽高比
+         * 把交换链图像尺寸换成**显示方向**（用户看到的方向）的尺寸
          *
-         * 交换链图像的宽高和用户看到的宽高在 90/270 时是对调的，所以宽高比要取倒数。
-         * 投影必须用这一个：拿图像那一组宽高比去调 perspective，会把 FOV 压到长边上，
-         * 转回显示方向后既错 FOV 又两轴不一致
+         * 交换链图像的宽高和用户看到的宽高在 90/270 时是对调的，这里再对调回来。
+         * 投影的宽高比必须按这一组算：拿图像那一组宽高比去调 perspective，会把 FOV
+         * 压到长边上，转回显示方向后既错 FOV 又两轴不一致
          *
          * @param imageExtent 交换链图像的尺寸（不是 currentExtent 那个显示方向的尺寸）
          * @param preTransform 交换链声明的朝向
-         * @return 显示方向的 width / height
+         * @return 显示方向的宽高；输入为 0 时原样给出 0，由使用方决定怎么处理
          */
-        [[nodiscard]] static float GetDisplayAspect(VkExtent2D imageExtent, VkSurfaceTransformFlagBitsKHR preTransform);
-
-        /**
-         * 把裁剪空间里的画面转成交换链图像的朝向
-         *
-         * 交换链声明了 preTransform = currentTransform，也就是"画面已经转好了"，
-         * 合成器不会再替我们转。顶点输出是在**显示方向**的相机里算的，
-         * 所以这最后一转得在投影里补上 —— 合成器那边的旋转正好把它抵消
-         *
-         * 只绕裁剪空间的 Z 轴转，不改 x/y 的缩放关系。所以宽高比必须在这之前
-         * 就按显示方向算好（见 GetDisplayAspect），不能指望这一步去修
-         *
-         * @param preTransform 交换链声明的朝向。IDENTITY 时返回单位阵
-         */
-        [[nodiscard]] static glm::mat4 MakePreRotation(VkSurfaceTransformFlagBitsKHR preTransform);
+        [[nodiscard]] static VkExtent2D GetDisplayExtent(VkExtent2D imageExtent, VkSurfaceTransformFlagBitsKHR preTransform);
     };
 }

@@ -61,6 +61,14 @@ namespace Doodle
         }
 
         /**
+         * 获取用户看到的那个方向的尺寸（显示方向）
+         *
+         * 由图像尺寸按 preTransform 对调回来（见 DoodleVulkanUtils::GetDisplayExtent）。
+         * 给本层之外用：DoodleScreen 每帧从这里刷新。交换链拆掉之后两者都是 0
+         */
+        [[nodiscard]] VkExtent2D GetDisplayExtent() const;
+
+        /**
          * 获取交换链图像相对显示方向的朝向
          *
          * 本层如实声明了"画面已经转好"（preTransform = currentTransform），

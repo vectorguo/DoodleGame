@@ -178,6 +178,17 @@ namespace Doodle
             return m_vulkanManager.GetDevice();
         }
 
+        /**
+         * 获取交换链
+         *
+         * 应用每帧把它交给 DoodleScreen::Update 刷新屏幕快照（尺寸与显示→图像旋转）；
+         * 只读，交换链的生死与重建仍归后端
+         */
+        [[nodiscard]] const DoodleSwapChain& GetSwapChain() const
+        {
+            return m_vulkanManager.GetSwapChain();
+        }
+
     private:
         /**
          * 重建交换链，以及渲染管线跟随交换链的深度图 / 附件格式
