@@ -63,15 +63,23 @@ namespace Doodle
             throw std::invalid_argument("material descriptor sets must match the number of draw items");
         }
 
-        const VkCommandBuffer commandBuffer = frameContext.commandBuffer;
-        const VkExtent2D imageExtent = m_pSwapChain->GetImageExtent();
-        const VkDescriptorSet passUboDescriptorSet = m_passUboDescriptorSets[frameContext.frameIndex];
-
         RecordImageTransitionToColorAttachment(frameContext);
         RecordImageTransitionToDepthAttachment(frameContext);
 
+        RecordBeginRendering(frameContext);
+        RecordDrawItems(frameContext, passContext);
+        RecordEndRendering(frameContext);
+
+        RecordImageTransitionToPresent(frameContext);
+    }
+
+    void DoodleForwardPass::RecordBeginRendering(const DoodleFrameContext& frameContext) const
+    {
+        const VkCommandBuffer commandBuffer = frameContext.commandBuffer;
+        const VkExtent2D imageExtent = m_pSwapChain->GetImageExtent();
+
         //两个附件的 imageLayout 只声明附件此刻的布局、不触发转换，
-        //必须与上面屏障的 newLayout 一致
+        //必须与开画前那两条屏障的 newLayout 一致
         const VkRenderingAttachmentInfo colorAttachment
         {
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -128,12 +136,17 @@ namespace Doodle
             .extent = imageExtent
         };
         vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+    }
 
-        //逐绘制项录制，每项一次索引绘制；管线与 set 1 只在变化时重绑
+    void DoodleForwardPass::RecordDrawItems(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) const
+    {
+        const VkCommandBuffer commandBuffer = frameContext.commandBuffer;
+        const VkDescriptorSet passUboDescriptorSet = m_passUboDescriptorSets[frameContext.frameIndex];
+        const VkPushConstantRange drawItemDataRange = m_passLayout.drawItemDataRange;
+
         const DoodleVulkanPipelineObject* pBoundPipeline = nullptr;
         bool frameSetBound = false;
         VkDescriptorSet boundMaterialSet = VK_NULL_HANDLE;
-        const VkPushConstantRange drawItemDataRange = m_passLayout.drawItemDataRange;
         std::size_t skippedDrawItems = 0;
         const DoodleShader* pFirstSkippedShader = nullptr;
         for (std::size_t i = 0; i < frameContext.drawItems.size(); ++i)
@@ -237,10 +250,11 @@ namespace Doodle
                 "' has no forward pass description";
             Log::Error(message.c_str());
         }
+    }
 
-        vkCmdEndRendering(commandBuffer);
-
-        RecordImageTransitionToPresent(frameContext);
+    void DoodleForwardPass::RecordEndRendering(const DoodleFrameContext& frameContext) const
+    {
+        vkCmdEndRendering(frameContext.commandBuffer);
     }
 
     void DoodleForwardPass::RecordImageTransitionToColorAttachment(const DoodleFrameContext& frameContext) const

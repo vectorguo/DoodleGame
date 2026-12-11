@@ -85,6 +85,21 @@ namespace Doodle
 
     private:
         /**
+         * 开始动态渲染：颜色 / 深度附件先清屏，视口与剪裁按附件尺寸设好
+         */
+        void RecordBeginRendering(const DoodleFrameContext& frameContext) const;
+
+        /**
+         * 逐绘制项录制，每项一次索引绘制；管线与 set 1 只在变化时重绑
+         */
+        void RecordDrawItems(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) const;
+
+        /**
+         * 结束动态渲染，与 RecordBeginRendering 成对
+         */
+        void RecordEndRendering(const DoodleFrameContext& frameContext) const;
+
+        /**
          * 开画之前，把交换链图像转成颜色附件布局
          */
         void RecordImageTransitionToColorAttachment(const DoodleFrameContext& frameContext) const;
