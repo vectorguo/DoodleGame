@@ -62,6 +62,16 @@ namespace Doodle
         void Destroy();
 
         /**
+         * 获取第 frameIndex 张深度图
+         *
+         * 布局转换的屏障要它
+         */
+        [[nodiscard]] VkImage GetImage(const uint32_t frameIndex) const
+        {
+            return m_images[frameIndex].GetImage();
+        }
+
+        /**
          * 获取第 frameIndex 张深度图的视图
          *
          * 命令缓冲把它写进 VkRenderingAttachmentInfo，每帧现取
@@ -71,16 +81,6 @@ namespace Doodle
         [[nodiscard]] VkImageView GetImageView(const uint32_t frameIndex) const
         {
             return m_images[frameIndex].GetImageView();
-        }
-
-        /**
-         * 获取第 frameIndex 张深度图
-         *
-         * 布局转换的屏障要它
-         */
-        [[nodiscard]] VkImage GetImage(const uint32_t frameIndex) const
-        {
-            return m_images[frameIndex].GetImage();
         }
 
         /**

@@ -84,7 +84,7 @@ namespace Doodle
         //
         //也不按帧分：它的分配维度取决于「谁在用这张图」，而不是「能有几帧在途」，
         //按帧分会把两个独立维度混在一起，图像数少于在途帧数时依然会撞上同一个竞争。
-        const auto imageCount = static_cast<uint32_t>(m_pSwapChain->GetImages().size());
+        const auto imageCount = m_pSwapChain->GetImageCount();
         m_renderFinishedSemaphores.resize(imageCount, VK_NULL_HANDLE);
 
         for (auto& renderFinishedSemaphore : m_renderFinishedSemaphores)

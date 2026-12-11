@@ -90,7 +90,7 @@ namespace Doodle
         const VkRenderingAttachmentInfo colorAttachment
         {
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = m_pSwapChain->GetImageViews()[frameContext.imageIndex],
+            .imageView = m_pSwapChain->GetImageView(frameContext.imageIndex),
             .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
@@ -312,16 +312,6 @@ namespace Doodle
         RecordImageTransitionToPresent(frameContext);
     }
 
-    DoodleRenderPassAttachmentFormats DoodleForwardPass::GetAttachmentFormats() const
-    {
-        return
-        {
-            .colorFormats = {m_pSwapChain->GetImageFormat()},
-            .depthFormat = m_pDepthImages->GetFormat(),
-            .sampleCount = VK_SAMPLE_COUNT_1_BIT
-        };
-    }
-
     void DoodleForwardPass::RecordImageTransitionToColorAttachment(const DoodleFrameContext& frameContext) const
     {
         //取图之后、开画之前。
@@ -357,7 +347,7 @@ namespace Doodle
             //（见 DoodleSwapChain.cpp），两条路都不需要转移
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = m_pSwapChain->GetImages()[frameContext.imageIndex],
+            .image = m_pSwapChain->GetImage(frameContext.imageIndex),
             //整张图、单层单级：交换链图像没有 mip 层级，也不是数组
             .subresourceRange =
             {
@@ -466,7 +456,7 @@ namespace Doodle
             .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = m_pSwapChain->GetImages()[frameContext.imageIndex],
+            .image = m_pSwapChain->GetImage(frameContext.imageIndex),
             .subresourceRange =
             {
                 .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -485,5 +475,15 @@ namespace Doodle
         };
 
         vkCmdPipelineBarrier2(frameContext.commandBuffer, &dependencyInfo);
+    }
+
+    DoodleRenderPassAttachmentFormats DoodleForwardPass::GetAttachmentFormats() const
+    {
+        return
+        {
+            .colorFormats = {m_pSwapChain->GetImageFormat()},
+            .depthFormat = m_pDepthImages->GetFormat(),
+            .sampleCount = VK_SAMPLE_COUNT_1_BIT
+        };
     }
 }

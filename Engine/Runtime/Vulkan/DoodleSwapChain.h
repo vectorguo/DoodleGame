@@ -61,6 +61,40 @@ namespace Doodle
         }
 
         /**
+         * 获取交换链图像的张数
+         *
+         * 由驱动决定，可能多于创建时请求的 minImageCount。按图像分配的资源用它定数量
+         */
+        [[nodiscard]] uint32_t GetImageCount() const
+        {
+            return static_cast<uint32_t>(m_swapChainImages.size());
+        }
+
+        /**
+         * 获取第 imageIndex 张交换链图像
+         *
+         * 布局转换的屏障要它
+         *
+         * @param imageIndex vkAcquireNextImageKHR 返回的图像索引
+         */
+        [[nodiscard]] VkImage GetImage(const uint32_t imageIndex) const
+        {
+            return m_swapChainImages[imageIndex];
+        }
+
+        /**
+         * 获取第 imageIndex 张交换链图像的视图
+         *
+         * 命令缓冲把它写进 VkRenderingAttachmentInfo，每帧现取
+         *
+         * @param imageIndex vkAcquireNextImageKHR 返回的图像索引
+         */
+        [[nodiscard]] VkImageView GetImageView(const uint32_t imageIndex) const
+        {
+            return m_swapChainImageViews[imageIndex];
+        }
+
+        /**
          * 获取用户看到的那个方向的尺寸（显示方向）
          *
          * 由图像尺寸按 preTransform 对调回来（见 DoodleVulkanUtils::GetDisplayExtent）。
@@ -78,22 +112,6 @@ namespace Doodle
         [[nodiscard]] VkSurfaceTransformFlagBitsKHR GetPreTransform() const
         {
             return m_preTransform;
-        }
-
-        /**
-         * 获取交换链图像
-         */
-        [[nodiscard]] const std::vector<VkImage>& GetImages() const
-        {
-            return m_swapChainImages;
-        }
-
-        /**
-         * 获取交换链图像视图
-         */
-        [[nodiscard]] const std::vector<VkImageView>& GetImageViews() const
-        {
-            return m_swapChainImageViews;
         }
 
     private:
