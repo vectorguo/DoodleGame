@@ -19,9 +19,7 @@ namespace Doodle
     /**
      * 初始化前向 pass 的全部输入
      *
-     * device 是基类要的 Vulkan 设备，原样转交；每帧常量与逐绘制项数据范围由基类按
-     * forward 的契约自己取。swapChain / depthImages 是本 pass 算附件格式的来源
-     * —— 格式由本类从这两样算出来，不由调用方给。
+     * 附件格式由本 pass 从 swapChain / depthImages 现取，不由调用方给
      */
     struct DoodleForwardPassInitInfo
     {
@@ -44,13 +42,8 @@ namespace Doodle
     /**
      * 前向主 pass：颜色附件来自交换链，深度附件来自深度图组
      *
-     * 它负责前向 pass 特有的事：按交换链 / 深度图报出附件格式（GetAttachmentFormats，
-     * 基类初始化与比对时来问），以及把这一 pass 录进命令缓冲（附件屏障、动态渲染、
-     * 视口 / 剪裁、逐绘制项绘制）。管线表、着色器 → 管线的解析与预热、附件格式的
-     * 比对与原地重建、per-pass 常量资源都在 DoodleRenderPass 基类里。
-     *
-     * 阴影 pass 目前是 DoodleShadowPass 骨架；延迟、后处理以后各派生一个，
-     * 构造与销毁由 DoodleRenderPipeline 负责。
+     * 本类负责报出附件格式、写每帧常量、录制本 pass；管线表、预热、
+     * 按附件格式重建管线以及常量资源本身都在基类
      */
     class DoodleForwardPass final : public DoodleRenderPass
     {
@@ -62,68 +55,58 @@ namespace Doodle
         ~DoodleForwardPass() override = default;
 
         /**
-         * 绑定前向 pass 的公共输入与颜色 / 深度附件来源
+         * 绑定颜色 / 深度附件来源，再初始化基类
          *
-         * @param info 基类要的设备 + 本 pass 的颜色 / 深度附件来源；
-         *        句柄与附件对象都必须活得比本 pass 久
+         * @param info 设备与附件来源，都必须活得比本 pass 久
          *
          * @note 前置条件：尚未初始化
          */
         void Initialize(const DoodleForwardPassInitInfo& info);
 
         /**
-         * 录一个前向 pass：颜色 / 深度附件、动态渲染、逐绘制项绘制
+         * 录制前向 pass：附件布局转换、动态渲染、逐绘制项绘制
          *
-         * 每条绘制项按材质的着色器向基类解析管线；管线变了才重新绑定，
-         * set 1 跟着失效。本 pass 内的所有管线共用每帧常量的描述符集布局与 push 范围，
-         * 换管线不必重绑每帧常量。
-         *
-         * 本帧的相机 / 光源常量已由 UpdatePassUbo 写好（基类 PreRender 先于本函数调它）
+         * 管线按材质的着色器查表；查不到的绘制项跳过，每帧汇总报一次错
          */
         void Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) override;
 
     protected:
         /**
-         * 把本帧的 view / proj 与主光源写进基类的 per-pass UBO
+         * 把本帧的 view / proj 与主光源写进本帧的 per-pass UBO
          *
-         * 投影要按交换链的显示方向算宽高比，再左乘预旋转（细节见实现处注释）
-         *
-         * @param frameContext 本帧上下文，只取其中的相机、光源与帧索引
+         * @param frameContext 只取其中的相机、光源与帧索引
          */
         void UpdatePassUbo(const DoodleFrameContext& frameContext) override;
 
         /**
-         * 前向 pass 的附件格式：颜色格式取自交换链、深度格式取自深度图组
-         *
-         * 读的是本 pass 录制时用的那两个附件来源：建管线与录制认的是同一对对象。
-         * 两者都原地重建、地址不变，所以交换链重建之后问到的就是新格式
+         * 颜色格式取自交换链，深度格式取自深度图组；附件重建后取到的就是新格式
          */
         [[nodiscard]] DoodleRenderPassAttachmentFormats GetAttachmentFormats() const override;
 
     private:
         /**
-         * 录一次布局转换：取图之后、开画之前，把交换链图像转成颜色附件布局
+         * 开画之前，把交换链图像转成颜色附件布局
          */
         void RecordImageTransitionToColorAttachment(const DoodleFrameContext& frameContext) const;
 
         /**
-         * 录一次布局转换：把本帧的深度图转成深度附件布局
+         * 开画之前，把本帧的深度图转成深度附件布局
          */
         void RecordImageTransitionToDepthAttachment(const DoodleFrameContext& frameContext) const;
 
         /**
-         * 录一次布局转换：画完之后、交回呈现引擎之前，转回呈现布局
+         * 画完之后，把交换链图像转回呈现布局
          */
         void RecordImageTransitionToPresent(const DoodleFrameContext& frameContext) const;
 
     private:
         /**
-         * 颜色附件的来源，不拥有；寿命由 DoodleRenderPipeline 保证
+         * 颜色附件的来源，不拥有；原地重建，地址不变
          */
         const DoodleSwapChain* m_pSwapChain = nullptr;
 
         /**
-         * 深度附件的来源，不拥有；对象地址稳定，内容随交换链重建
+         * 深度附件的来源，不拥有；原地重建，地址不变
          */
         const DoodleDepthImages* m_pDepthImages = nullptr;
     };
