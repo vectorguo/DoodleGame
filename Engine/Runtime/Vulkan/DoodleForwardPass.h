@@ -15,6 +15,7 @@ namespace Doodle
     class DoodleVulkanDevice;
     class DoodleSwapChain;
     class DoodleDepthImages;
+    class DoodleShader;
 
     /**
      * 初始化前向 pass 的全部输入
@@ -66,22 +67,22 @@ namespace Doodle
         /**
          * 录制前向 pass：附件布局转换、动态渲染、逐绘制项绘制
          *
-         * 管线按材质的着色器查表；查不到的绘制项跳过，每帧汇总报一次错
+         * 管线按材质的着色器查表；查不到的绘制项跳过，每个着色器只报一次错
          */
         void Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) override;
 
     protected:
+        /**
+         * 颜色格式取自交换链，深度格式取自深度图组；附件重建后取到的就是新格式
+         */
+        [[nodiscard]] DoodleRenderPassAttachmentFormats GetAttachmentFormats() const override;
+
         /**
          * 把本帧的 view / proj 与主光源写进本帧的 per-pass UBO
          *
          * @param frameContext 只取其中的相机、光源与帧索引
          */
         void UpdatePassUbo(const DoodleFrameContext& frameContext) override;
-
-        /**
-         * 颜色格式取自交换链，深度格式取自深度图组；附件重建后取到的就是新格式
-         */
-        [[nodiscard]] DoodleRenderPassAttachmentFormats GetAttachmentFormats() const override;
 
     private:
         /**
@@ -114,6 +115,16 @@ namespace Doodle
          */
         void RecordImageTransitionToPresent(const DoodleFrameContext& frameContext) const;
 
+        /**
+         * 报告一个因查不到管线而跳过的绘制项；同一个着色器只报一次
+         *
+         * 查不到说明着色器没有 forward 描述，是资产配置错误，运行中不会自己好，
+         * 逐项或逐帧报都会刷屏
+         *
+         * @param pShader 绘制项材质的着色器；为空时按 <none> 报
+         */
+        void ReportMissingPipeline(const DoodleShader* pShader) const;
+
     private:
         /**
          * 颜色附件的来源，不拥有；原地重建，地址不变
@@ -124,5 +135,13 @@ namespace Doodle
          * 深度附件的来源，不拥有；原地重建，地址不变
          */
         const DoodleDepthImages* m_pDepthImages = nullptr;
+
+        /**
+         * 已经报过缺管线的着色器，只给 ReportMissingPipeline 去重
+         *
+         * 录制是 const，这份记录只影响日志、不影响录制结果，所以是 mutable。
+         * 着色器常驻、地址稳定，不用清；以后卸载着色器时，在拆它的管线的同一处把它删掉
+         */
+        mutable std::unordered_set<const DoodleShader*> m_reportedMissingPipelineShaders;
     };
 }

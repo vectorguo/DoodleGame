@@ -29,6 +29,16 @@ namespace Doodle
         DoodleRenderPass::Initialize(info.device);
     }
 
+    DoodleRenderPassAttachmentFormats DoodleForwardPass::GetAttachmentFormats() const
+    {
+        return
+        {
+            .colorFormats = {m_pSwapChain->GetImageFormat()},
+            .depthFormat = m_pDepthImages->GetFormat(),
+            .sampleCount = VK_SAMPLE_COUNT_1_BIT
+        };
+    }
+
     void DoodleForwardPass::UpdatePassUbo(const DoodleFrameContext& frameContext)
     {
         DoodleForwardPassUbo ubo;
@@ -144,11 +154,11 @@ namespace Doodle
         const VkDescriptorSet passUboDescriptorSet = m_passUboDescriptorSets[frameContext.frameIndex];
         const VkPushConstantRange drawItemDataRange = m_passLayout.drawItemDataRange;
 
+        //已经绑定的PipelineObject
         const DoodleVulkanPipelineObject* pBoundPipeline = nullptr;
+
         bool frameSetBound = false;
         VkDescriptorSet boundMaterialSet = VK_NULL_HANDLE;
-        std::size_t skippedDrawItems = 0;
-        const DoodleShader* pFirstSkippedShader = nullptr;
         for (std::size_t i = 0; i < frameContext.drawItems.size(); ++i)
         {
             const DoodleDrawItem& drawItem = frameContext.drawItems[i];
@@ -156,99 +166,87 @@ namespace Doodle
             const auto& submesh = mesh.GetSubmesh(drawItem.submeshIndex);
             const auto& material = *drawItem.pMaterial;
 
-            //管线在预热时已建好，这里只查表。查不到说明着色器没有 forward 描述（配置错误），
-            //跳过不画，循环结束后汇总报一次
+            //管线在预热时已建好，这里只查表。查不到说明着色器没有 forward 描述（配置错误），跳过不画
             const DoodleShader* pShader = material.GetShader();
             const DoodleVulkanPipelineObject* pPipeline = pShader != nullptr ? GetPipeline(*pShader) : nullptr;
             if (pPipeline == nullptr)
             {
-                if (skippedDrawItems++ == 0)
+                ReportMissingPipeline(pShader);
+            }
+            else
+            {
+                if (pPipeline != pBoundPipeline)
                 {
-                    pFirstSkippedShader = pShader;
+                    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->GetGraphicsPipeline());
+                    pBoundPipeline = pPipeline;
+
+                    //各着色器的 set 1 布局可能不同，换管线后必须重绑
+                    boundMaterialSet = VK_NULL_HANDLE;
                 }
-                continue;
-            }
-            if (pPipeline != pBoundPipeline)
-            {
-                vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->GetGraphicsPipeline());
-                pBoundPipeline = pPipeline;
 
-                //各着色器的 set 1 布局可能不同，换管线后必须重绑
-                boundMaterialSet = VK_NULL_HANDLE;
-            }
+                //每帧常量（set 0）借第一条管线的布局绑一次即可：本 pass 的管线共用
+                //它的布局与 push 范围，换管线不会让它失效
+                if (!frameSetBound)
+                {
+                    vkCmdBindDescriptorSets(
+                        commandBuffer,
+                        VK_PIPELINE_BIND_POINT_GRAPHICS,
+                        pPipeline->GetPipelineLayout(),
+                        0,
+                        1,
+                        &passUboDescriptorSet,
+                        0,
+                        nullptr);
+                    frameSetBound = true;
+                }
 
-            //每帧常量（set 0）借第一条管线的布局绑一次即可：本 pass 的管线共用
-            //它的布局与 push 范围，换管线不会让它失效
-            if (!frameSetBound)
-            {
-                vkCmdBindDescriptorSets(
+                //材质贴图（set 1），与绘制项同下标；着色器没有声明贴图时为空，不绑
+                const VkDescriptorSet materialDescriptorSet = passContext.materialDescriptorSets[i];
+                if (materialDescriptorSet != VK_NULL_HANDLE && materialDescriptorSet != boundMaterialSet)
+                {
+                    vkCmdBindDescriptorSets(
+                        commandBuffer,
+                        VK_PIPELINE_BIND_POINT_GRAPHICS,
+                        pPipeline->GetPipelineLayout(),
+                        1,
+                        1,
+                        &materialDescriptorSet,
+                        0,
+                        nullptr);
+                    boundMaterialSet = materialDescriptorSet;
+                }
+
+                //push 范围取自本 pass 的契约，与建管线布局用的是同一份。
+                //基色在这里从 sRGB 转线性：贴图采样结果是线性的，两者相乘要在同一空间
+                const DoodleForwardPassDrawItemData drawItemData
+                {
+                    .localToWorld = drawItem.localToWorld,
+                    .baseColor = material.GetBaseColor().SRGBToLinear().ToVec4()
+                };
+                vkCmdPushConstants(
                     commandBuffer,
-                    VK_PIPELINE_BIND_POINT_GRAPHICS,
                     pPipeline->GetPipelineLayout(),
-                    0,
+                    drawItemDataRange.stageFlags,
+                    drawItemDataRange.offset,
+                    drawItemDataRange.size,
+                    &drawItemData);
+
+                //每个网格一条顶点流，对应管线顶点输入的 binding 0
+                const VkBuffer vertexBuffer = mesh.GetVertexBuffer();
+                const VkDeviceSize offset = 0;
+                vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
+
+                //DoodleMesh 的索引统一是 uint32_t
+                vkCmdBindIndexBuffer(commandBuffer, mesh.GetIndexBuffer(), 0, VK_INDEX_TYPE_UINT32);
+
+                //子网格是共享索引缓冲里的一段；索引值直接指向整份顶点缓冲，vertexOffset 为 0
+                vkCmdDrawIndexed(commandBuffer,
+                    submesh.indexCount,
                     1,
-                    &passUboDescriptorSet,
+                    submesh.firstIndex,
                     0,
-                    nullptr);
-                frameSetBound = true;
+                    0);
             }
-
-            //材质贴图（set 1），与绘制项同下标；着色器没有声明贴图时为空，不绑
-            const VkDescriptorSet materialDescriptorSet = passContext.materialDescriptorSets[i];
-            if (materialDescriptorSet != VK_NULL_HANDLE && materialDescriptorSet != boundMaterialSet)
-            {
-                vkCmdBindDescriptorSets(
-                    commandBuffer,
-                    VK_PIPELINE_BIND_POINT_GRAPHICS,
-                    pPipeline->GetPipelineLayout(),
-                    1,
-                    1,
-                    &materialDescriptorSet,
-                    0,
-                    nullptr);
-                boundMaterialSet = materialDescriptorSet;
-            }
-
-            //push 范围取自本 pass 的契约，与建管线布局用的是同一份。
-            //基色在这里从 sRGB 转线性：贴图采样结果是线性的，两者相乘要在同一空间
-            const DoodleForwardPassDrawItemData drawItemData
-            {
-                .localToWorld = drawItem.localToWorld,
-                .baseColor = material.GetBaseColor().SRGBToLinear().ToVec4()
-            };
-            vkCmdPushConstants(
-                commandBuffer,
-                pPipeline->GetPipelineLayout(),
-                drawItemDataRange.stageFlags,
-                drawItemDataRange.offset,
-                drawItemDataRange.size,
-                &drawItemData);
-
-            //每个网格一条顶点流，对应管线顶点输入的 binding 0
-            const VkBuffer vertexBuffer = mesh.GetVertexBuffer();
-            const VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
-
-            //DoodleMesh 的索引统一是 uint32_t
-            vkCmdBindIndexBuffer(commandBuffer, mesh.GetIndexBuffer(), 0, VK_INDEX_TYPE_UINT32);
-
-            //子网格是共享索引缓冲里的一段；索引值直接指向整份顶点缓冲，vertexOffset 为 0
-            vkCmdDrawIndexed(commandBuffer,
-                submesh.indexCount,
-                1,
-                submesh.firstIndex,
-                0,
-                0);
-        }
-
-        //每帧汇总一条，不逐项刷屏
-        if (skippedDrawItems > 0)
-        {
-            const std::string message =
-                "forward pass skipped " + std::to_string(skippedDrawItems) + " draw item(s): shader '" +
-                (pFirstSkippedShader != nullptr ? pFirstSkippedShader->GetAssetPath() : std::string("<none>")) +
-                "' has no forward pass description";
-            Log::Error(message.c_str());
         }
     }
 
@@ -380,13 +378,18 @@ namespace Doodle
         vkCmdPipelineBarrier2(frameContext.commandBuffer, &dependencyInfo);
     }
 
-    DoodleRenderPassAttachmentFormats DoodleForwardPass::GetAttachmentFormats() const
+    void DoodleForwardPass::ReportMissingPipeline(const DoodleShader* pShader) const
     {
-        return
+        //配置错误不会自己消失：同一个着色器只在第一次遇到时报
+        if (!m_reportedMissingPipelineShaders.insert(pShader).second)
         {
-            .colorFormats = {m_pSwapChain->GetImageFormat()},
-            .depthFormat = m_pDepthImages->GetFormat(),
-            .sampleCount = VK_SAMPLE_COUNT_1_BIT
-        };
+            return;
+        }
+
+        const std::string message =
+            "forward pass: shader '" +
+            (pShader != nullptr ? pShader->GetAssetPath() : std::string("<none>")) +
+            "' has no forward pass description, draw items using it are skipped";
+        Log::Error(message.c_str());
     }
 }
