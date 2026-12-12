@@ -183,7 +183,6 @@ set(DOODLE_SHARED_SOURCES
     Engine/Runtime/Rendering/DoodleShader.h
         Engine/Runtime/Vulkan/DoodlePipelineWarmupQueue.cpp
         Engine/Runtime/Vulkan/DoodlePipelineWarmupQueue.h
-    Engine/Runtime/Rendering/DoodleSubmesh.h
     Engine/Runtime/Rendering/DoodleMaterial.h
     Engine/Runtime/Rendering/DoodleRenderState.h
     Engine/Runtime/Rendering/DoodleFrameContext.h

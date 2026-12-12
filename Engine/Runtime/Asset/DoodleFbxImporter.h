@@ -9,7 +9,7 @@
 
 #include "Utility/DoodleCommon.h"
 
-#include "Rendering/DoodleSubmesh.h"
+#include "Rendering/DoodleMesh.h"
 #include "Rendering/DoodleVertex.h"
 
 namespace Doodle

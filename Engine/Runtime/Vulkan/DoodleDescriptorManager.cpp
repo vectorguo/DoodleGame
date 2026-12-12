@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "DoodleVulkanConfig.h"
 #include "DoodleVulkanDevice.h"
 #include "Rendering/DoodleMaterial.h"
 #include "Rendering/DoodleMaterialTextureSlot.h"

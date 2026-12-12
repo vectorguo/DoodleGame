@@ -22,9 +22,9 @@ namespace Doodle
         //只从后端取本次初始化需要的两样；以后要用新的后端服务，也从这个参数取，
         //Initialize 的签名与调用点不再变
         const DoodleVulkanDevice& device = vulkanManager.GetDevice();
-        const DoodleSwapChain& swapChain = vulkanManager.GetSwapChain();
-
         m_pDevice = &device;
+
+        const DoodleSwapChain& swapChain = vulkanManager.GetSwapChain();
         m_pSwapChain = &swapChain;
 
         try

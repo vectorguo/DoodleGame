@@ -11,7 +11,6 @@
 
 #include "Rendering/DoodleDrawItem.h"
 #include "Rendering/DoodleTexture.h"
-#include "Vulkan/DoodleVulkanConfig.h"
 
 namespace Doodle
 {
