@@ -146,19 +146,44 @@ namespace Doodle
             .extent = imageExtent
         };
         vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+        //每帧常量（set 0）是 pass 级状态，和视口、剪裁一起在这里绑。
+        //布局借第一条能画的绘制项的管线：本 pass 所有管线布局对 set 0 兼容，换管线不会让它失效。
+        //一条能画的都没有时不用绑，绘制循环也不会用到
+        const DoodleVulkanPipelineObject* pReferencePipeline = nullptr;
+        for (const DoodleDrawItem& drawItem : frameContext.drawItems)
+        {
+            pReferencePipeline = GetPipeline(drawItem);
+            if (pReferencePipeline != nullptr)
+            {
+                break;
+            }
+        }
+
+        if (pReferencePipeline != nullptr)
+        {
+            const VkDescriptorSet passUboDescriptorSet = m_passUboDescriptorSets[frameContext.frameIndex];
+            vkCmdBindDescriptorSets(
+                commandBuffer,
+                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                pReferencePipeline->GetPipelineLayout(),
+                0,
+                1,
+                &passUboDescriptorSet,
+                0,
+                nullptr);
+        }
     }
 
     void DoodleForwardPass::RecordDrawItems(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) const
     {
         const VkCommandBuffer commandBuffer = frameContext.commandBuffer;
-        const VkDescriptorSet passUboDescriptorSet = m_passUboDescriptorSets[frameContext.frameIndex];
         const VkPushConstantRange drawItemDataRange = m_passLayout.drawItemDataRange;
 
         //已经绑定的PipelineObject
         const DoodleVulkanPipelineObject* pBoundPipeline = nullptr;
 
-        bool frameSetBound = false;
-        VkDescriptorSet boundMaterialSet = VK_NULL_HANDLE;
+        VkDescriptorSet boundMaterialDescriptorSet = VK_NULL_HANDLE;
         for (std::size_t i = 0; i < frameContext.drawItems.size(); ++i)
         {
             const DoodleDrawItem& drawItem = frameContext.drawItems[i];
@@ -168,7 +193,7 @@ namespace Doodle
 
             //管线在预热时已建好，这里只查表。查不到说明着色器没有 forward 描述（配置错误），跳过不画
             const DoodleShader* pShader = material.GetShader();
-            const DoodleVulkanPipelineObject* pPipeline = pShader != nullptr ? GetPipeline(*pShader) : nullptr;
+            const DoodleVulkanPipelineObject* pPipeline = GetPipeline(drawItem);
             if (pPipeline == nullptr)
             {
                 ReportMissingPipeline(pShader);
@@ -181,28 +206,12 @@ namespace Doodle
                     pBoundPipeline = pPipeline;
 
                     //各着色器的 set 1 布局可能不同，换管线后必须重绑
-                    boundMaterialSet = VK_NULL_HANDLE;
-                }
-
-                //每帧常量（set 0）借第一条管线的布局绑一次即可：本 pass 的管线共用
-                //它的布局与 push 范围，换管线不会让它失效
-                if (!frameSetBound)
-                {
-                    vkCmdBindDescriptorSets(
-                        commandBuffer,
-                        VK_PIPELINE_BIND_POINT_GRAPHICS,
-                        pPipeline->GetPipelineLayout(),
-                        0,
-                        1,
-                        &passUboDescriptorSet,
-                        0,
-                        nullptr);
-                    frameSetBound = true;
+                    boundMaterialDescriptorSet = VK_NULL_HANDLE;
                 }
 
                 //材质贴图（set 1），与绘制项同下标；着色器没有声明贴图时为空，不绑
                 const VkDescriptorSet materialDescriptorSet = passContext.materialDescriptorSets[i];
-                if (materialDescriptorSet != VK_NULL_HANDLE && materialDescriptorSet != boundMaterialSet)
+                if (materialDescriptorSet != VK_NULL_HANDLE && materialDescriptorSet != boundMaterialDescriptorSet)
                 {
                     vkCmdBindDescriptorSets(
                         commandBuffer,
@@ -213,7 +222,7 @@ namespace Doodle
                         &materialDescriptorSet,
                         0,
                         nullptr);
-                    boundMaterialSet = materialDescriptorSet;
+                    boundMaterialDescriptorSet = materialDescriptorSet;
                 }
 
                 //push 范围取自本 pass 的契约，与建管线布局用的是同一份。
@@ -233,7 +242,7 @@ namespace Doodle
 
                 //每个网格一条顶点流，对应管线顶点输入的 binding 0
                 const VkBuffer vertexBuffer = mesh.GetVertexBuffer();
-                const VkDeviceSize offset = 0;
+                constexpr VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
 
                 //DoodleMesh 的索引统一是 uint32_t
@@ -253,6 +262,12 @@ namespace Doodle
     void DoodleForwardPass::RecordEndRendering(const DoodleFrameContext& frameContext) const
     {
         vkCmdEndRendering(frameContext.commandBuffer);
+    }
+
+    const DoodleVulkanPipelineObject* DoodleForwardPass::GetPipeline(const DoodleDrawItem& drawItem) const
+    {
+        const DoodleShader* pShader = drawItem.pMaterial->GetShader();
+        return pShader != nullptr ? DoodleRenderPass::GetPipeline(*pShader) : nullptr;
     }
 
     void DoodleForwardPass::RecordImageTransitionToColorAttachment(const DoodleFrameContext& frameContext) const

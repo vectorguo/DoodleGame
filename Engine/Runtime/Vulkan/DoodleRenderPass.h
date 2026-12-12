@@ -358,7 +358,7 @@ namespace Doodle
         /**
          * 每帧常量的描述符集：每在途帧一个，各自把该帧的 UBO 接到 binding 0
          *
-         * 派生 pass 录制时按 frameIndex 取本帧那一个，在绘制前绑定
+         * 派生 pass 录制时按 frameIndex 取本帧那一个，在开画时绑定
          */
         std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_passUboDescriptorSets{};
     };

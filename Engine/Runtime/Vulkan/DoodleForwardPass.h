@@ -16,6 +16,7 @@ namespace Doodle
     class DoodleSwapChain;
     class DoodleDepthImages;
     class DoodleShader;
+    struct DoodleDrawItem;
 
     /**
      * 初始化前向 pass 的全部输入
@@ -86,7 +87,7 @@ namespace Doodle
 
     private:
         /**
-         * 开始动态渲染：颜色 / 深度附件先清屏，视口与剪裁按附件尺寸设好
+         * 开始动态渲染：颜色 / 深度附件先清屏，绑好本帧的每帧常量，视口与剪裁按附件尺寸设好
          */
         void RecordBeginRendering(const DoodleFrameContext& frameContext) const;
 
@@ -99,6 +100,14 @@ namespace Doodle
          * 结束动态渲染，与 RecordBeginRendering 成对
          */
         void RecordEndRendering(const DoodleFrameContext& frameContext) const;
+
+        /**
+         * 取一条绘制项在本 pass 的管线；材质没有着色器或着色器没有 forward 描述时为空
+         *
+         * 「绘制项 → 管线」的查表规则只写在这里：开画时找第一条能画的绘制项、
+         * 绘制循环逐项取管线，都走它
+         */
+        [[nodiscard]] const DoodleVulkanPipelineObject* GetPipeline(const DoodleDrawItem& drawItem) const;
 
         /**
          * 开画之前，把交换链图像转成颜色附件布局
@@ -124,7 +133,6 @@ namespace Doodle
          * @param pShader 绘制项材质的着色器；为空时按 <none> 报
          */
         void ReportMissingPipeline(const DoodleShader* pShader) const;
-
     private:
         /**
          * 颜色附件的来源，不拥有；原地重建，地址不变
