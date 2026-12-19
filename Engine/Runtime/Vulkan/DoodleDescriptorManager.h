@@ -23,7 +23,7 @@ namespace Doodle
      * 本类拥有材质集合的池（按需增长）、按材质缓存的集合与默认 1×1 白图：
      *
      * - set 1：每个材质一个集合，按 DoodleMaterial 指针缓存。布局不归本类 ——
-     *   用材质着色器的 set 1 布局分配（DoodleShader::GetMaterialDescriptorSetLayout），
+     *   用材质着色器的 set 1 布局分配（DoodleShader::GetShaderDescriptorSetLayout），
      *   着色器声明了几张贴图就写几张：材质配了的写材质的贴图，没配的写默认白图。
      *   着色器没有声明贴图时没有 set 1，缓存 VK_NULL_HANDLE，录制侧不绑。
      *   着色器的 set 1 布局按它所有 pass 合并，所以同一个集合在每个 pass 里都能绑。
@@ -112,7 +112,7 @@ namespace Doodle
         void DestroyMaterialDescriptorPools();
 
         /**
-         * 建 1×1 白图，作为材质没配的贴图槽的默认绑定
+         * 建 1×1 白图，作为材质没配的贴图属性的默认绑定
          */
         void CreateDefaultTexture();
 
@@ -141,7 +141,7 @@ namespace Doodle
         std::vector<VkDescriptorPool> m_materialDescriptorPools;
 
         /**
-         * 默认白图：材质没配的贴图槽都绑它，让着色器只有一条采样路径
+         * 默认白图：材质没配的贴图属性都绑它，让着色器只有一条采样路径
          */
         DoodleTexture m_defaultTexture;
 

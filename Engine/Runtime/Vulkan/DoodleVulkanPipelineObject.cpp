@@ -11,9 +11,9 @@
 
 #include "DoodleDepthImages.h"
 #include "DoodleShaderModule.h"
-#include "DoodleShaderPass.h"
 #include "DoodleVulkanDevice.h"
 #include "DoodleVulkanPipelineCompileCache.h"
+#include "Rendering/DoodleShaderPass.h"
 
 namespace Doodle
 {
@@ -42,7 +42,7 @@ namespace Doodle
         try
         {
             CreatePipelineLayout(info.passUboDescriptorSetLayout,
-                                 info.shaderPass.materialDescriptorSetLayout,
+                                 info.shaderDescriptorSetLayout,
                                  info.pushConstantRange);
             m_graphicsPipeline = CreateGraphicsPipeline(info.attachmentFormats);
         }
@@ -104,7 +104,7 @@ namespace Doodle
     }
 
     void DoodleVulkanPipelineObject::CreatePipelineLayout(VkDescriptorSetLayout passUboDescriptorSetLayout,
-                                                          VkDescriptorSetLayout materialDescriptorSetLayout,
+                                                          VkDescriptorSetLayout shaderDescriptorSetLayout,
                                                           VkPushConstantRange pushConstantRange)
     {
         //排在最前面的是本 pass 的每帧常量；后面的 set 1 负责这个着色器的材质贴图
@@ -128,9 +128,9 @@ namespace Doodle
         const VkDescriptorSetLayout setLayouts[]
         {
             passUboDescriptorSetLayout,
-            materialDescriptorSetLayout
+            shaderDescriptorSetLayout
         };
-        const uint32_t setLayoutCount = materialDescriptorSetLayout != VK_NULL_HANDLE ? 2 : 1;
+        const uint32_t setLayoutCount = shaderDescriptorSetLayout != VK_NULL_HANDLE ? 2 : 1;
 
         const VkPipelineLayoutCreateInfo createInfo
         {

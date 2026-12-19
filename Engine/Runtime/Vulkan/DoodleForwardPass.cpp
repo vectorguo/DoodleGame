@@ -15,6 +15,7 @@
 #include "Rendering/DoodleFrameContext.h"
 #include "Rendering/DoodleLight.h"
 #include "Rendering/DoodleMaterial.h"
+#include "Rendering/DoodleShaderProperty.h"
 #include "Rendering/DoodleMesh.h"
 #include "Rendering/DoodleShader.h"
 
@@ -167,7 +168,7 @@ namespace Doodle
                 commandBuffer,
                 VK_PIPELINE_BIND_POINT_GRAPHICS,
                 pReferencePipeline->GetPipelineLayout(),
-                0,
+                kPerFrameConstantsSetIndex,
                 1,
                 &passUboDescriptorSet,
                 0,
@@ -217,7 +218,7 @@ namespace Doodle
                         commandBuffer,
                         VK_PIPELINE_BIND_POINT_GRAPHICS,
                         pPipeline->GetPipelineLayout(),
-                        1,
+                        kShaderPropertySetIndex,
                         1,
                         &materialDescriptorSet,
                         0,

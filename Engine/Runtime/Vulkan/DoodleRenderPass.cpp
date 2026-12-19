@@ -102,6 +102,7 @@ namespace Doodle
             //派生 pass 录制时的 vkCmdPushConstants 读 m_passLayout.drawItemDataRange，是同一份
             .device = *m_pDevice,
             .passUboDescriptorSetLayout = m_passUboDescriptorSetLayout,
+            .shaderDescriptorSetLayout = shader.GetShaderDescriptorSetLayout(),
             .pushConstantRange = m_passLayout.drawItemDataRange,
             .attachmentFormats = m_passAttachmentFormats,
             .shaderPass = *pShaderPass

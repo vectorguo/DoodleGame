@@ -37,20 +37,6 @@ namespace Doodle
         std::vector<std::byte> fragmentBytecode;
 
         /**
-         * set 1 的描述符集布局：这个着色器的材质贴图；不持有
-         *
-         * 由 DoodleShader 按各 pass 反射出的 set 1 合并建出，整个着色器一份，
-         * 每个 pass 的数据里放的都是同一个句柄。可以为 VK_NULL_HANDLE：不用贴图的
-         * 着色器只有每帧常量，与其它管线的每帧常量仍然兼容。DoodleDescriptorManager
-         * 按同一个布局给用这个着色器的材质分配 set 1，所以材质集合在每个 pass 的
-         * 管线上都能绑
-         *
-         * 只在建管线布局时被读取一次：Vulkan 规定作为参数传给另一个对象创建的
-         * set 布局，创建返回之后就不再被访问，所以这个布局先于管线布局销毁是合法的
-         */
-        VkDescriptorSetLayout materialDescriptorSetLayout = VK_NULL_HANDLE;
-
-        /**
          * 渲染状态：剔除、深度、混合、深度偏移、拓扑
          */
         DoodleRenderState renderState;

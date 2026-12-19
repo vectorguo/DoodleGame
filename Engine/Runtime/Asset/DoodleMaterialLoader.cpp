@@ -8,7 +8,6 @@
 #include "DoodleMaterialLoader.h"
 
 #include <algorithm>
-#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -26,19 +25,19 @@ namespace Doodle
     namespace
     {
         /**
-         * 把着色器的贴图槽名列成一句话，只用于报错：写错槽名时直接告诉作者有哪些可选
+         * 把着色器的贴图属性名列成一句话，只用于报错：写错属性名时直接告诉作者有哪些可选
          */
-        std::string DescribeTextureSlots(const std::span<const DoodleMaterialTextureSlot> slots)
+        std::string DescribeTextureProperties(const std::vector<DoodleShaderProperty>& properties)
         {
-            if (slots.empty())
+            if (properties.empty())
             {
                 return "it declares no textures";
             }
 
-            std::string description = "slots:";
-            for (const DoodleMaterialTextureSlot& slot : slots)
+            std::string description = "properties:";
+            for (const DoodleShaderProperty& property : properties)
             {
-                description += " " + slot.name;
+                description += " " + property.name;
             }
             return description;
         }
@@ -78,7 +77,7 @@ namespace Doodle
             auto material = std::make_unique<DoodleMaterial>(key);
             material->SetBaseColor(config.GetVec4("baseColor", material->GetBaseColor().ToVec4()));
 
-            //着色器先加载：贴图按着色器声明的槽来配，得先知道有哪些槽。
+            //着色器先加载：贴图按着色器声明的属性来配，得先知道有哪些属性。
             //着色器省略时用 lit：绝大多数材质只改颜色 / 贴图，不换着色器。
             //着色器是共享资产，同一路径的多个材质拿到同一个 DoodleShader
             const std::string shaderPath = config.GetString("shader", "Shaders/lit.shader.json");
@@ -90,7 +89,7 @@ namespace Doodle
             }
             material->SetShader(pShader);
 
-            //textures 可省略；写了就必须是对象：键是贴图槽名（着色器 set 1 里贴图的
+            //textures 可省略；写了就必须是对象：键是贴图属性名（着色器 set 1 里贴图的
             //变量名），值是贴图路径。读嵌套对象的写法与着色器加载器读 passes 相同
             const nlohmann::json& rootJson = config.GetJson();
             if (rootJson.contains("textures"))
@@ -98,32 +97,32 @@ namespace Doodle
                 const nlohmann::json& texturesJson = rootJson.at("textures");
                 if (!texturesJson.is_object())
                 {
-                    throw std::runtime_error("'textures' must be an object mapping texture slot names to texture paths");
+                    throw std::runtime_error("'textures' must be an object mapping texture property names to texture paths");
                 }
 
-                const std::span<const DoodleMaterialTextureSlot> slots = pShader->GetMaterialTextureSlots();
-                for (const auto& [slotName, pathJson] : texturesJson.items())
+                const std::vector<DoodleShaderProperty>& properties = pShader->GetShaderProperties();
+                for (const auto& [propertyName, pathJson] : texturesJson.items())
                 {
-                    //槽名无条件核对（不只 Debug）：拼错的名字会让这张贴图悄悄变成白图，
+                    //属性名无条件核对（不只 Debug）：拼错的名字会让这张贴图悄悄变成白图，
                     //必须当场报错
-                    const bool isKnownSlot = std::ranges::any_of(
-                        slots,
-                        [&slotName](const DoodleMaterialTextureSlot& slot)
+                    const bool isKnownProperty = std::ranges::any_of(
+                        properties,
+                        [&propertyName](const DoodleShaderProperty& property)
                         {
-                            return slot.name == slotName;
+                            return property.name == propertyName;
                         });
-                    if (!isKnownSlot)
+                    if (!isKnownProperty)
                     {
-                        throw std::runtime_error("textures: shader '" + shaderPath + "' has no texture slot '" +
-                                                 slotName + "' (" + DescribeTextureSlots(slots) + ")");
+                        throw std::runtime_error("textures: shader '" + shaderPath + "' has no texture property '" +
+                                                 propertyName + "' (" + DescribeTextureProperties(properties) + ")");
                     }
 
                     if (!pathJson.is_string())
                     {
-                        throw std::runtime_error("textures." + slotName + ": expected a string");
+                        throw std::runtime_error("textures." + propertyName + ": expected a string");
                     }
 
-                    //空串表示这个槽不配贴图，绘制侧绑定默认白图
+                    //空串表示这个属性不配贴图，绘制侧绑定默认白图
                     const std::string texturePath = pathJson.get<std::string>();
                     if (texturePath.empty())
                     {
@@ -132,7 +131,7 @@ namespace Doodle
 
                     //贴图是共享资产：同一路径在多个材质之间由资产管理器去重
                     const auto* pTexture = DoodleAssetManager::GetInstance().Load<DoodleTexture>(texturePath);
-                    material->SetTexture(slotName, pTexture);
+                    material->SetTexture(propertyName, pTexture);
                 }
             }
 

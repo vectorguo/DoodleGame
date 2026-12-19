@@ -68,7 +68,7 @@ namespace Doodle
                 throw std::runtime_error("'passes' must contain at least one pass");
             }
 
-            std::vector<DoodleShaderInitInfo::PassInitInfo> passInfos;
+            std::vector<DoodleShaderPassInitInfo> passInfos;
             passInfos.reserve(passesJson.size());
             for (const auto& [passName, passJson] : passesJson.items())
             {
@@ -84,7 +84,7 @@ namespace Doodle
                 //DoodleShader::Initialize 不再查重：重复会让后一节悄悄覆盖前一节的描述
                 const bool duplicated = std::ranges::any_of(
                     passInfos,
-                    [pass](const DoodleShaderInitInfo::PassInitInfo& existing)
+                    [pass](const DoodleShaderPassInitInfo& existing)
                     {
                         return existing.passType == pass;
                     });
@@ -118,11 +118,11 @@ namespace Doodle
                     renderState = ReadRenderState(renderConfig);
                 }
 
-                DoodleShaderInitInfo::PassInitInfo passInfo;
+                DoodleShaderPassInitInfo passInfo;
                 passInfo.passType = pass;
                 passInfo.vertexBytecode = ReadSpirvFile(GetFileSystem(), vertexPath);
                 passInfo.fragmentBytecode = ReadSpirvFile(GetFileSystem(), fragmentPath);
-                passInfo.passRenderState = renderState;
+                passInfo.renderState = renderState;
                 passInfos.push_back(std::move(passInfo));
             }
 

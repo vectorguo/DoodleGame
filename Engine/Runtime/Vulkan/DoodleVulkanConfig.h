@@ -31,7 +31,7 @@ namespace Doodle
      * 不是总量上限：池用完时 DoodleDescriptorManager 会再追加一块，按需增长。
      * 取 64 是分配的块大小 —— 太小会频繁建池，太大在材质少时白占驱动预留。
      * 集合按材质分配，一个材质一个；每块池的贴图描述符数另按
-     * kMaxMaterialTextureSlots 倍预留，保证任何一个材质集合都放得进新的一块
+     * kMaxShaderProperties 倍预留，保证任何一个材质集合都放得进新的一块
      */
     inline constexpr uint32_t MATERIAL_DESCRIPTOR_SETS_PER_POOL = 64;
 }

@@ -31,6 +31,14 @@ namespace Doodle
     };
 
     /**
+     * 每帧常量（UBO）所在的描述符集编号
+     *
+     * 着色器按 layout(set = 0, binding = 0) 声明；set 1 留着色器的属性
+     * （见 DoodleShaderProperty.h）。管线布局按「set 0 在前、set 1 在后」排。
+     */
+    inline constexpr uint32_t kPerFrameConstantsSetIndex = 0;
+
+    /**
      * 管线布局里归 pass 的那部分：每帧常量与逐绘制项数据
      *
      * 每帧常量是每帧写一次、这个 pass 的所有绘制项共用的那份数据：前向是相机与主光源，
@@ -46,8 +54,8 @@ namespace Doodle
      * 它也是 pass 与着色器之间的契约：一个查着色器、一个建资源，两边认同一份定义；
      * 加 shadow / post 时不会出现某处还写着前一个 pass 的绑定形状。
      *
-     * set 1（材质贴图）不在这里：它的形状由每个着色器自己声明，规则见
-     * DoodleMaterialTextureSlot.h。附件格式也不在这里：它要等附件建好才知道、会随
+     * set 1（着色器属性）不在这里：它的形状由每个着色器自己声明，规则见
+     * DoodleShaderProperty.h。附件格式也不在这里：它要等附件建好才知道、会随
      * 交换链重建变化，不能按 pass 类型静态定死，见 DoodleRenderPassAttachmentFormats。
      */
     struct DoodleRenderPassLayout

@@ -38,7 +38,15 @@ namespace Doodle
         /**
          * 本 pass 每帧常量的描述符集布局：这个 pass 的所有管线共用它，换管线时不必重绑每帧常量
          */
-        VkDescriptorSetLayout passUboDescriptorSetLayout;
+        VkDescriptorSetLayout passUboDescriptorSetLayout = VK_NULL_HANDLE;
+
+        /**
+         * 这个着色器的 set 1 布局：由 DoodleShader 按反射结果建好，整个着色器一份
+         *
+         * 不持有，只在建管线布局时读一次；着色器没有声明贴图时为空，管线布局只有每帧常量。
+         * 生命周期见 DoodleShader 的类注释
+         */
+        VkDescriptorSetLayout shaderDescriptorSetLayout = VK_NULL_HANDLE;
 
         /**
          * 本 pass 的 push constant 范围；与每帧常量的描述符集布局一起决定同一 pass 内管线布局的兼容性
@@ -62,8 +70,8 @@ namespace Doodle
      * 一条图形管线：按参数建出来的管线布局 + 管线
      *
      * 只拥有这两样东西。一条管线由三部分输入决定：
-     * - 着色器侧输入（DoodleShaderPass）：两段字节码、set 1 布局、渲染状态、
-     *   顶点与实例格式；
+     * - 着色器侧输入：两段字节码、渲染状态、顶点与实例格式（DoodleShaderPass），
+     *   以及整个着色器共用的 set 1 布局（InitInfo 里的 shaderDescriptorSetLayout）；
      * - pass 侧附件（DoodleRenderPassAttachmentFormats）：附件格式与采样数；
      * - pass 侧共享：本 pass 每帧常量的描述符集布局、本 pass 的 push constant 范围。
      *
@@ -172,13 +180,13 @@ namespace Doodle
         static void ValidateShaderPass(const DoodleShaderPass& shaderPass);
 
         /**
-         * 建管线布局：每帧常量（+ set 1 的材质贴图）与本 pass 的 push constant 范围
+         * 建管线布局：每帧常量（+ set 1 的着色器布局）与本 pass 的 push constant 范围
          *
-         * materialDescriptorSetLayout 为空时只有每帧常量；pushConstantRange.size == 0
+         * shaderDescriptorSetLayout 为空时只有每帧常量；pushConstantRange.size == 0
          * 时不声明 push constant
          */
         void CreatePipelineLayout(VkDescriptorSetLayout passUboDescriptorSetLayout,
-                                  VkDescriptorSetLayout materialDescriptorSetLayout,
+                                  VkDescriptorSetLayout shaderDescriptorSetLayout,
                                   VkPushConstantRange pushConstantRange);
 
         /**

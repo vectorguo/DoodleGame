@@ -19,14 +19,14 @@ namespace Doodle
     class DoodleTexture;
 
     /**
-     * 材质资产：基色 + 按贴图槽配的贴图 + 着色器
+     * 材质资产：基色 + 按贴图属性配的贴图 + 着色器
      *
      * 由 DoodleMaterialLoader 从 Materials/ 下的 JSON 文件加载，资产管理器按路径缓存；
      * 不同对象引用同一个材质资产时共享同一份配置。renderer 不复制材质，
      * 只按槽保存非拥有指针。贴图与着色器都是非拥有指针，寿命由资产管理器保证。
      *
-     * 贴图按槽名配：槽是着色器 set 1 里声明的贴图（DoodleShader::GetMaterialTextureSlots），
-     * 名字就是 GLSL 里的变量名。着色器声明了几张，材质就能配几张；没配的槽绘制时
+     * 贴图按属性名配：属性是着色器 set 1 里声明的贴图（DoodleShader::GetShaderProperties），
+     * 名字就是 GLSL 里的变量名。着色器声明了几张，材质就能配几张；没配的属性绘制时
      * 绑定 1×1 白图。
      *
      * 材质本身不持有 GPU 资源：描述符集由描述符管理器按材质创建（布局来自材质的
@@ -89,28 +89,28 @@ namespace Doodle
         }
 
         /**
-         * 某个贴图槽配的贴图；nullptr 表示没有配置，绘制时绑定 1×1 白图
+         * 某个贴图属性配的贴图；nullptr 表示没有配置，绘制时绑定 1×1 白图
          *
          * 指针非拥有：贴图是资产管理器的资产，寿命覆盖材质
          * （场景先于资产管理器销毁）
          *
-         * @param slotName 着色器 set 1 里贴图的变量名，如 "albedoTexture"
+         * @param propertyName 着色器 set 1 里贴图的变量名，如 "albedoTexture"
          */
-        [[nodiscard]] const DoodleTexture* GetTexture(const std::string_view slotName) const
+        [[nodiscard]] const DoodleTexture* GetTexture(const std::string_view propertyName) const
         {
-            const auto it = m_textures.find(slotName);
+            const auto it = m_textures.find(propertyName);
             return it != m_textures.end() ? it->second : nullptr;
         }
 
         /**
-         * 给一个贴图槽配贴图；传 nullptr 表示回到默认白图
+         * 给一个贴图属性配贴图；传 nullptr 表示回到默认白图
          *
          * 只在加载时用：描述符管理器按材质缓存 set 1，第一次画过之后再改不会生效。
-         * 槽名是否属于着色器由加载器核对，这里不查
+         * 属性名是否属于着色器由加载器核对，这里不查
          */
-        void SetTexture(const std::string_view slotName, const DoodleTexture* pTexture)
+        void SetTexture(const std::string_view propertyName, const DoodleTexture* pTexture)
         {
-            m_textures.insert_or_assign(std::string(slotName), pTexture);
+            m_textures.insert_or_assign(std::string(propertyName), pTexture);
         }
 
     private:
@@ -125,7 +125,7 @@ namespace Doodle
         DoodleColor m_baseColor{0.82f, 0.82f, 0.82f, 1.0f};
 
         /**
-         * 贴图槽名 → 贴图，非拥有；不在表里（或为 nullptr）的槽绘制时绑定默认白图。
+         * 贴图属性名 → 贴图，非拥有；不在表里（或为 nullptr）的属性绘制时绑定默认白图。
          * std::less<> 让 string_view 直接查表，不必先拼一个 std::string
          */
         std::map<std::string, const DoodleTexture*, std::less<>> m_textures;

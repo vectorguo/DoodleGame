@@ -79,7 +79,6 @@ set(DOODLE_SHARED_SOURCES
     Engine/Runtime/Vulkan/DoodleVulkanPipelineObject.h
     Engine/Runtime/Vulkan/DoodleRenderPassAttachmentFormats.h
     Engine/Runtime/Vulkan/DoodleRenderPassLayout.h
-    Engine/Runtime/Vulkan/DoodleShaderPass.h
     Engine/Runtime/Vulkan/DoodleForwardPass.cpp
     Engine/Runtime/Vulkan/DoodleForwardPass.h
     Engine/Runtime/Vulkan/DoodleShadowPass.cpp
@@ -178,9 +177,12 @@ set(DOODLE_SHARED_SOURCES
     Engine/Runtime/Rendering/DoodleDrawItem.h
         Engine/Runtime/Vulkan/DoodleForwardPassData.h
         Engine/Runtime/Vulkan/DoodleShadowPassData.h
-    Engine/Runtime/Rendering/DoodleMaterialTextureSlot.h
+    Engine/Runtime/Rendering/DoodleShaderProperty.h
     Engine/Runtime/Rendering/DoodleShader.cpp
     Engine/Runtime/Rendering/DoodleShader.h
+    Engine/Runtime/Rendering/DoodleShaderReflection.cpp
+    Engine/Runtime/Rendering/DoodleShaderReflection.h
+    Engine/Runtime/Rendering/DoodleShaderPass.h
         Engine/Runtime/Vulkan/DoodlePipelineWarmupQueue.cpp
         Engine/Runtime/Vulkan/DoodlePipelineWarmupQueue.h
     Engine/Runtime/Rendering/DoodleMaterial.h

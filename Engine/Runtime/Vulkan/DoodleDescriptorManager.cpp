@@ -8,14 +8,13 @@
 #include "DoodleDescriptorManager.h"
 
 #include <array>
-#include <span>
 #include <stdexcept>
 #include <string>
 
 #include "DoodleVulkanConfig.h"
 #include "DoodleVulkanDevice.h"
 #include "Rendering/DoodleMaterial.h"
-#include "Rendering/DoodleMaterialTextureSlot.h"
+#include "Rendering/DoodleShaderProperty.h"
 #include "Rendering/DoodleShader.h"
 
 namespace Doodle
@@ -28,7 +27,7 @@ namespace Doodle
         //布局来自材质的着色器，本类自己不持有 set 1 布局
         AddMaterialDescriptorPool();
 
-        //默认白图：材质没配的贴图槽都绑它。上传要借命令管理器的传输池，
+        //默认白图：材质没配的贴图属性都绑它。上传要借命令管理器的传输池，
         //所以调用方必须先初始化命令管理器
         CreateDefaultTexture();
     }
@@ -108,10 +107,10 @@ namespace Doodle
     void DoodleDescriptorManager::AddMaterialDescriptorPool()
     {
         //每块池装 MATERIAL_DESCRIPTOR_SETS_PER_POOL 个材质集合；贴图描述符按每个集合
-        //最多 kMaxMaterialTextureSlots 张预留 —— 一个集合不管几张贴图，都放得进一块新池。
+        //最多 kMaxShaderProperties 个属性预留 —— 一个集合不管几个属性，都放得进一块新池。
         //池满时再调本函数追加，块大小只是分配策略，不是总量上限
         auto descriptorPool = CreateDescriptorPool(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                                   MATERIAL_DESCRIPTOR_SETS_PER_POOL * kMaxMaterialTextureSlots,
+                                                   MATERIAL_DESCRIPTOR_SETS_PER_POOL * kMaxShaderProperties,
                                                    MATERIAL_DESCRIPTOR_SETS_PER_POOL);
         m_materialDescriptorPools.push_back(descriptorPool);
     }
@@ -127,7 +126,7 @@ namespace Doodle
 
     void DoodleDescriptorManager::CreateDefaultTexture()
     {
-        //1×1 白图：材质没配的贴图槽绑定它。着色器因此只有一条采样路径，
+        //1×1 白图：材质没配的贴图属性绑定它。着色器因此只有一条采样路径，
         //不需要在片元里为「有没有贴图」写分支
         constexpr unsigned char kWhitePixel[4] = {255, 255, 255, 255};
         m_defaultTexture.Initialize(*m_pDevice, 1, 1, kWhitePixel, sizeof(kWhitePixel));
@@ -153,18 +152,18 @@ namespace Doodle
         }
 
         //着色器没有声明贴图：没有 set 1，录制侧不绑。也缓存下来，之后每帧只查一次表
-        const VkDescriptorSetLayout setLayout = pShader->GetMaterialDescriptorSetLayout();
+        const VkDescriptorSetLayout setLayout = pShader->GetShaderDescriptorSetLayout();
         if (setLayout == VK_NULL_HANDLE)
         {
             m_materialDescriptorSets.emplace(&material, VK_NULL_HANDLE);
             return VK_NULL_HANDLE;
         }
 
-        //槽数由着色器加载时按材质契约卡住，这里只防御：下面的写入数组按上限开在栈上
-        const std::span<const DoodleMaterialTextureSlot> slots = pShader->GetMaterialTextureSlots();
-        if (slots.size() > kMaxMaterialTextureSlots)
+        //属性数由着色器加载时按属性契约卡住，这里只防御：下面的写入数组按上限开在栈上
+        const std::vector<DoodleShaderProperty>& properties = pShader->GetShaderProperties();
+        if (properties.size() > kMaxShaderProperties)
         {
-            throw std::logic_error("shader declares more material textures than kMaxMaterialTextureSlots");
+            throw std::logic_error("shader declares more properties than kMaxShaderProperties");
         }
 
         //池块是条件选择的，所以把「用某一块池分配」收进一个小函数：
@@ -204,15 +203,15 @@ namespace Doodle
             throw std::runtime_error("failed to allocate material descriptor set!");
         }
 
-        //每个槽写一张：材质配了就用材质的，没配就用默认白图。
+        //每个属性写一张：材质配了就用材质的，没配就用默认白图。
         //贴图上传完成后就是 SHADER_READ_ONLY_OPTIMAL，这里不需要再做布局转换；
         //view 与 sampler 都来自贴图资产。
         //imageInfos 要活到 vkUpdateDescriptorSets 返回 —— 写入结构里存的是它的地址
-        std::array<VkDescriptorImageInfo, kMaxMaterialTextureSlots> imageInfos{};
-        std::array<VkWriteDescriptorSet, kMaxMaterialTextureSlots> descriptorWrites{};
-        for (std::size_t i = 0; i < slots.size(); ++i)
+        std::array<VkDescriptorImageInfo, kMaxShaderProperties> imageInfos{};
+        std::array<VkWriteDescriptorSet, kMaxShaderProperties> descriptorWrites{};
+        for (std::size_t i = 0; i < properties.size(); ++i)
         {
-            const DoodleTexture* pTexture = material.GetTexture(slots[i].name);
+            const DoodleTexture* pTexture = material.GetTexture(properties[i].name);
             const DoodleTexture& texture = pTexture != nullptr ? *pTexture : m_defaultTexture;
 
             imageInfos[i] =
@@ -226,7 +225,7 @@ namespace Doodle
             {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = descriptorSet,
-                .dstBinding = slots[i].binding,
+                .dstBinding = properties[i].binding,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -235,7 +234,7 @@ namespace Doodle
         }
 
         vkUpdateDescriptorSets(m_pDevice->GetLogicalDevice(),
-                               static_cast<uint32_t>(slots.size()),
+                               static_cast<uint32_t>(properties.size()),
                                descriptorWrites.data(),
                                0,
                                nullptr);
