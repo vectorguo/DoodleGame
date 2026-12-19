@@ -4,6 +4,8 @@
 /*
 !/.gitignore
 !/.gitattributes
+# CLAUDE.md 是给助手的对话约束，随项目走，刻意放行
+!/CLAUDE.md
 !/CMakeLists.txt
 !/Engine/
 !/GamePlay/
