@@ -74,7 +74,7 @@ namespace Doodle
             return;
         }
 
-        //set 1 布局可能与管线表里的管线布局、描述符管理器里的材质集合存在「出生关系」，
+        //set 1 布局可能与管线表里的管线布局、材质里缓存的 set 1 存在「出生关系」，
         //但它先于它们销毁是合法的（见类注释）。各 pass 数据只存字节码与状态，不持有句柄；
         //失败在建布局之前时，这里还是 VK_NULL_HANDLE
         if (m_shaderDescriptorSetLayout != VK_NULL_HANDLE)

@@ -18,7 +18,7 @@ namespace Doodle
         //后端先建出设备、交换链与命令层
         m_vulkanManager.Initialize(window);
 
-        //渲染管线的描述符管理器要传默认白图，借后端命令层的传输池。
+        //渲染管线的默认白图要传进材质描述符池这一层，借后端命令层的传输池。
         m_renderPipeline.Initialize(m_vulkanManager);
     }
 

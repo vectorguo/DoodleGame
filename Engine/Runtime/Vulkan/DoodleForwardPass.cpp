@@ -67,13 +67,6 @@ namespace Doodle
 
     void DoodleForwardPass::Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext)
     {
-        //材质描述符集与绘制项按下标一一对应。必须在录制前检查：
-        //录到一半抛出，调用方随后 end 命令缓冲会撞校验错误
-        if (passContext.materialDescriptorSets.size() != frameContext.drawItems.size())
-        {
-            throw std::invalid_argument("material descriptor sets must match the number of draw items");
-        }
-
         RecordImageTransitionToColorAttachment(frameContext);
         RecordImageTransitionToDepthAttachment(frameContext);
 
@@ -210,8 +203,12 @@ namespace Doodle
                     boundMaterialDescriptorSet = VK_NULL_HANDLE;
                 }
 
-                //材质贴图（set 1），与绘制项同下标；着色器没有声明贴图时为空，不绑
-                const VkDescriptorSet materialDescriptorSet = passContext.materialDescriptorSets[i];
+                //材质贴图（set 1）：首次用到这个材质时由它自己从共享池分配并写入，
+                //之后直接返回缓存的集合；着色器没有声明属性时为空，不绑
+                const VkDescriptorSet materialDescriptorSet = material.GetOrCreateDescriptorSet(
+                    GetDevice(),
+                    passContext.materialDescriptorPool,
+                    passContext.defaultMaterialTexture);
                 if (materialDescriptorSet != VK_NULL_HANDLE && materialDescriptorSet != boundMaterialDescriptorSet)
                 {
                     vkCmdBindDescriptorSets(

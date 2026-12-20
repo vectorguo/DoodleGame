@@ -9,9 +9,11 @@
 
 #include "DoodlePipelineWarmupQueue.h"
 #include "DoodleSwapChain.h"
+#include "DoodleVulkanConfig.h"
 #include "DoodleVulkanDevice.h"
 #include "DoodleVulkanManager.h"
 #include "Rendering/DoodleFrameContext.h"
+#include "Rendering/DoodleShaderProperty.h"
 
 namespace Doodle
 {
@@ -32,9 +34,20 @@ namespace Doodle
             //深度图按交换链尺寸建。前向 pass 只吃它的格式，不吃对象本身
             m_depthImages.Initialize(device, swapChain.GetImageExtent());
 
-            //描述符管理器只建材质集合的池与默认白图，集合按材质在第一次绘制时分配；
-            //默认白图的上传借命令管理层的传输池 —— 门面必须先初始化命令管理层
-            m_descriptorManager.Initialize(device);
+            //材质描述符池（自增长）：集合按材质第一次绘制时由材质自己分配。
+            //与默认白图一起：默认白图的上传借命令管理层的传输池 ——
+            //门面必须先初始化命令管理层
+            m_materialDescriptorPool.Initialize(
+                device,
+                {
+                    .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                    .descriptorCount = MATERIAL_DESCRIPTOR_SETS_PER_POOL * kMaxShaderProperties
+                },
+                MATERIAL_DESCRIPTOR_SETS_PER_POOL);
+
+            //1×1 白图：材质没配的贴图属性绑定它，着色器只有一条采样路径
+            constexpr unsigned char kWhitePixel[4] = {255, 255, 255, 255};
+            m_defaultMaterialTexture.Initialize(device, 1, 1, kWhitePixel, sizeof(kWhitePixel));
 
             //驱动编译缓存先建：管线对象建管线时从静态入口取它，
             //所以必须排在第一条管线建出来之前
@@ -72,7 +85,7 @@ namespace Doodle
             //按「使用者先、被使用者后」拆；pass 按渲染顺序的逆序走。
             //
             //pass 先走：管线与各自的每帧常量资源都由 pass 自己拆；接着驱动编译缓存；
-            //描述符管理器释放材质池与默认白图；
+            //材质描述符池（集合随之失效）与默认白图；
             //深度图不依赖上面的任何一层，最后走
             const auto passes = GetRenderPasses();
             for (auto iter = passes.rbegin(); iter != passes.rend(); ++iter)
@@ -80,7 +93,8 @@ namespace Doodle
                 (*iter)->Destroy();
             }
             m_pipelineCompileCache.Destroy();
-            m_descriptorManager.Destroy();
+            m_materialDescriptorPool.Destroy();
+            m_defaultMaterialTexture.Destroy();
             m_depthImages.Destroy();
 
             m_pSwapChain = nullptr;
@@ -90,12 +104,14 @@ namespace Doodle
 
     void DoodleRenderPipeline::Render(const DoodleFrameContext& frameContext)
     {
-        //材质描述符集每帧只解析一次：set 1 按绘制项顺序与 drawItems 一一对应；
-        //返回的引用活到下一次解析，正好覆盖本次录制。帧索引 / 图像索引 /
-        //命令缓冲 / 绘制项都在 frameContext 里，不重复放进 passContext
+        //材质 set 1 不在本层逐项解析：pass 拿到共享的材质描述符池与默认白图，
+        //绘制某个材质时由材质自己首次分配并缓存 set 1。frameContext / passContext
+        //只在本次 Render 期间有效。帧索引 / 图像索引 / 命令缓冲 / 绘制项都在
+        //frameContext 里，不重复放进 passContext
         const DoodleRenderPassContext passContext
         {
-            .materialDescriptorSets = m_descriptorManager.ResolveMaterialDescriptorSets(frameContext.drawItems)
+            .materialDescriptorPool = m_materialDescriptorPool,
+            .defaultMaterialTexture = m_defaultMaterialTexture
         };
 
         //按渲染顺序把每个 pass 录进同一条命令缓冲；pass 自己的附件与每帧常量

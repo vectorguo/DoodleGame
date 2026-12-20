@@ -127,9 +127,6 @@ namespace Doodle
 
     void DoodleRenderPass::CreatePassUboResources()
     {
-        //初始化器是手写的两个，个数必须和常量一致；改常量时在这里编译期报错
-        static_assert(MAX_FRAMES_IN_FLIGHT == 2, "descriptorSetLayouts 的初始化器个数必须和 MAX_FRAMES_IN_FLIGHT 同步");
-
         //每帧常量的绑定与大小按本 pass 的契约取：着色器加载时按同一份核对
         try
         {
@@ -161,43 +158,19 @@ namespace Doodle
                 throw std::runtime_error("failed to create the per-frame constants descriptor set layout!");
             }
 
-            //创建DescriptorPool
-            constexpr VkDescriptorPoolSize descriptorPoolSize
-            {
-                .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                .descriptorCount = MAX_FRAMES_IN_FLIGHT
-            };
-            const VkDescriptorPoolCreateInfo descriptorPoolInfo
-            {
-                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                .flags = 0,
-                .maxSets = MAX_FRAMES_IN_FLIGHT,
-                .poolSizeCount = 1,
-                .pPoolSizes = &descriptorPoolSize
-            };
-            const auto descriptorPoolCreateResult = vkCreateDescriptorPool(
-                m_pDevice->GetLogicalDevice(),
-                &descriptorPoolInfo,
-                nullptr,
-                &m_passUboDescriptorPool);
-            if (descriptorPoolCreateResult != VK_SUCCESS)
-            {
-                throw std::runtime_error("failed to create the per-frame constants descriptor pool!");
-            }
+            //每帧常量用一个固定大小的池：MAX_FRAMES_IN_FLIGHT 个 UBO 描述符、同样多的集合
+            m_passUboDescriptorPool.Initialize(
+                *m_pDevice,
+                {
+                    .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                    .descriptorCount = MAX_FRAMES_IN_FLIGHT
+                },
+                MAX_FRAMES_IN_FLIGHT);
 
-            //从DescriptorPool中分配DescriptorSet
-            VkDescriptorSetLayout descriptorSetLayouts[MAX_FRAMES_IN_FLIGHT]{m_passUboDescriptorSetLayout, m_passUboDescriptorSetLayout};
-            const VkDescriptorSetAllocateInfo descriptorSetAllocInfo
-            {
-                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                .descriptorPool = m_passUboDescriptorPool,
-                .descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
-                //pSetLayouts 要求「每个集合一个布局句柄」，不会自动广播同一个布局，所以即使所有集合共用同一份布局，也要把它重复 N 次
-                .pSetLayouts = descriptorSetLayouts
-            };
-            const auto descriptorSetAllocResult = vkAllocateDescriptorSets(
-                m_pDevice->GetLogicalDevice(),
-                &descriptorSetAllocInfo,
+            //从池里分配每在途帧一个集合
+            const VkResult descriptorSetAllocResult = m_passUboDescriptorPool.Allocate(
+                m_passUboDescriptorSetLayout,
+                MAX_FRAMES_IN_FLIGHT,
                 m_passUboDescriptorSets.data());
             if (descriptorSetAllocResult != VK_SUCCESS)
             {
@@ -240,11 +213,7 @@ namespace Doodle
     void DoodleRenderPass::DestroyPassUboResources()
     {
         //池先走：集合的寿命与池一致，随池一起失效
-        if (m_passUboDescriptorPool != VK_NULL_HANDLE)
-        {
-            vkDestroyDescriptorPool(m_pDevice->GetLogicalDevice(), m_passUboDescriptorPool, nullptr);
-            m_passUboDescriptorPool = VK_NULL_HANDLE;
-        }
+        m_passUboDescriptorPool.Destroy();
 
         //布局只在创建管线布局时被读过一次；管线已经先于这里销毁
         if (m_passUboDescriptorSetLayout != VK_NULL_HANDLE)

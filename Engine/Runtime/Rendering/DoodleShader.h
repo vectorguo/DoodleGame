@@ -144,7 +144,7 @@ namespace Doodle
         /**
          * 这个着色器的属性，按 binding 升序；没有声明属性时为空
          *
-         * 材质加载器按属性名核对材质文件，描述符管理器按属性写材质的 set 1。
+         * 材质加载器按属性名核对材质文件，材质首次绘制时按属性写自己的 set 1。
          * 在 Destroy 之前有效。
          */
         [[nodiscard]] const std::vector<DoodleShaderProperty>& GetShaderProperties() const
@@ -155,7 +155,7 @@ namespace Doodle
         /**
          * 这个着色器的 set 1 布局，所有 pass 共用；没有声明属性时为 VK_NULL_HANDLE
          *
-         * 描述符管理器按它给用这个着色器的材质分配 set 1。
+         * 材质首次绘制时按它从渲染管线的共享池分配自己的 set 1。
          */
         [[nodiscard]] VkDescriptorSetLayout GetShaderDescriptorSetLayout() const
         {

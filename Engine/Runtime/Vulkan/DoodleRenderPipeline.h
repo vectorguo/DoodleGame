@@ -10,11 +10,12 @@
 #include "Utility/DoodleCommon.h"
 
 #include "DoodleDepthImages.h"
-#include "DoodleDescriptorManager.h"
+#include "DoodleDescriptorPool.h"
 #include "DoodleForwardPass.h"
 #include "DoodleShadowPass.h"
 #include "DoodleVulkanPipelineCompileCache.h"
 #include "DoodlePipelineWarmupQueue.h"
+#include "Rendering/DoodleTexture.h"
 
 namespace Doodle
 {
@@ -29,7 +30,7 @@ namespace Doodle
      * 渲染管线：项目级的渲染策略
      *
      * 一个实例回答「这一帧怎么画」：持有渲染策略所需的常驻资源 —— 深度图、
-     * 材质描述符管理器、驱动编译缓存 —— 以及按顺序执行的 pass。
+     * 材质描述符池与默认白图、驱动编译缓存 —— 以及按顺序执行的 pass。
      * 现在有一个前向 pass 和一个预留的 shadow pass；阴影渲染尚未实现，
      * shadow pass 只占编排位置。以后后处理到来时加进同一个实例，由本类决定顺序。
      *
@@ -44,7 +45,7 @@ namespace Doodle
      * 按「后端取帧 → 本类录制 → 后端提交」驱动；本类只在渲染管理器给的帧索引与命令缓冲上工作。
      *
      * **生命周期**：由 DoodleRenderManager 持有，排在 DoodleVulkanManager 之后建
-     * （描述符管理器的默认白图要借后端的命令层传输池）；销毁时先于后端。
+     * （默认白图要借后端的命令层传输池）；销毁时先于后端。
      * 表面消失时只拆深度图这类跟随交换链的资源，管线与描述符保留。
      *
      * **预热队列**：待预热队列是本类的成员 —— 它的产出物就是本类持有的管线。
@@ -95,15 +96,15 @@ namespace Doodle
         /**
          * 建出常驻渲染资源与全部 pass
          *
-         * 顺序：深度图 → 材质描述符管理器 → 驱动编译缓存 → shadow pass → 前向 pass。
-         * 深度图要交换链尺寸；描述符管理器的默认白图要借命令管理层的传输池；
+         * 顺序：深度图 → 材质描述符池与默认白图 → 驱动编译缓存 → shadow pass → 前向 pass。
+         * 深度图要交换链尺寸；默认白图要借命令管理层的传输池；
          * 两个 pass 都只要设备 —— 各自建自己的 per-pass 常量资源。
          *
          * @param vulkanManager 已初始化的 Vulkan 后端：本类从这里取设备、交换链
          *        以及以后可能需要的其他后端服务。参数收成一个对象，后端新增服务时
          *        本签名与调用点都不动；本类不保存这个引用，只在初始化期间使用
          *
-         * @note 前置条件：命令管理层已经初始化 —— 描述符管理器的默认白图上传
+         * @note 前置条件：命令管理层已经初始化 —— 默认白图上传
          *       要借它的传输池。这也是 DoodleRenderManager 把本类排在后端之后的原因
          */
         void Initialize(const DoodleVulkanManager& vulkanManager);
@@ -112,8 +113,8 @@ namespace Doodle
          * 拆掉本类持有的全部资源
          *
          * 顺序与 Initialize 相反：前向 pass → shadow pass → 驱动编译缓存 →
-         * 描述符管理器 → 深度图。使用者先、被使用者后：pass 录制时绑的是描述符
-         * 管理器里的材质集合，所以 pass 排在它之前。
+         * 材质描述符池与默认白图 → 深度图。使用者先、被使用者后：pass 录制时
+         * 从材质描述符池分配材质集合，所以 pass 排在它之前。
          *
          * 开头先清空待预热队列：里面是着色器的非拥有指针，资产可能已经先于本类
          * 销毁；清空只丢指针、不解引用，所以放在资源拆除之前即可。
@@ -125,9 +126,9 @@ namespace Doodle
         /**
          * 把本帧录进给定的命令缓冲
          *
-         * 从帧上下文读取帧索引、图像索引、命令缓冲与应用输入：解析本帧的材质
-         * 描述符集，然后交给每个 pass 录制。每个 pass 自己负责写本帧常量 ——
-         * 写入位置必须在本槽位栅栏之后、该 pass 的命令录制之前。
+         * 从帧上下文读取帧索引、图像索引、命令缓冲与应用输入，构造本帧各 pass 共用的
+         * 上下文（材质描述符池与默认白图），然后交给每个 pass 录制。每个 pass 自己
+         * 负责写本帧常量 —— 写入位置必须在本槽位栅栏之后、该 pass 的命令录制之前。
          *
          * @param frameContext BeginFrame 填好状态字段的帧上下文
          *
@@ -202,23 +203,31 @@ namespace Doodle
         /**
          * 深度图组：每在途帧一张，随交换链尺寸重建
          *
-         * 声明顺序与创建顺序一致：深度图 → 描述符管理器 → 编译缓存 →
+         * 声明顺序与创建顺序一致：深度图 → 材质描述符池 → 默认白图 → 编译缓存 →
          * shadow pass → 前向 pass。正常析构（没有走 Destroy）时成员逆序释放，
          * 正好是「使用者先、被使用者后」
          */
         DoodleDepthImages m_depthImages;
 
         /**
-         * 材质描述符管理器：按材质缓存 set 1（布局来自材质的着色器）；每帧常量由各 pass 自己持有
+         * 材质 set 1 的共享描述符池（自增长模式）
          *
-         * 排在深度图之后（默认白图上传要命令层）、所有 pass 之前（pass 录制时绑它的集合）
+         * 所有材质的 set 1 都从它分配；集合在材质首次绘制时由 DoodleMaterial 建。
+         * 排在深度图之后（默认白图上传要命令层）、所有 pass 之前（pass 录制时用）
          */
-        DoodleDescriptorManager m_descriptorManager;
+        DoodleDescriptorPool m_materialDescriptorPool{DoodleDescriptorPool::EMode::Growing};
+
+        /**
+         * 默认白图：材质没配的贴图属性都绑它，让着色器只有一条采样路径
+         *
+         * 上传借命令管理层的传输池；排在材质描述符池之后（集合先随池失效，再拆白图）
+         */
+        DoodleTexture m_defaultMaterialTexture;
 
         /**
          * 驱动编译缓存：全进程一个，句柄是静态的（建管线的一方自己取）
          *
-         * 本类持有实例只负责初始化 / 销毁的时序，排在描述符管理器之后、
+         * 本类持有实例只负责初始化 / 销毁的时序，排在材质描述符池之后、
          * 所有 pass 之前：管线对象建管线时要取它
          */
         DoodleVulkanPipelineCompileCache m_pipelineCompileCache;

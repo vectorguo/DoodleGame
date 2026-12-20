@@ -91,8 +91,8 @@ set(DOODLE_SHARED_SOURCES
     Engine/Runtime/Vulkan/DoodleVulkanPipelineCompileCache.h
         Engine/Runtime/Vulkan/DoodleCommandManager.cpp
     Engine/Runtime/Vulkan/DoodleCommandManager.h
-    Engine/Runtime/Vulkan/DoodleDescriptorManager.cpp
-    Engine/Runtime/Vulkan/DoodleDescriptorManager.h
+    Engine/Runtime/Vulkan/DoodleDescriptorPool.cpp
+    Engine/Runtime/Vulkan/DoodleDescriptorPool.h
     Engine/Runtime/Vulkan/DoodleSyncObjects.cpp
     Engine/Runtime/Vulkan/DoodleSyncObjects.h
     Engine/Runtime/Vulkan/DoodleGraphicsBuffer.cpp
@@ -185,6 +185,7 @@ set(DOODLE_SHARED_SOURCES
     Engine/Runtime/Rendering/DoodleShaderPass.h
         Engine/Runtime/Vulkan/DoodlePipelineWarmupQueue.cpp
         Engine/Runtime/Vulkan/DoodlePipelineWarmupQueue.h
+    Engine/Runtime/Rendering/DoodleMaterial.cpp
     Engine/Runtime/Rendering/DoodleMaterial.h
     Engine/Runtime/Rendering/DoodleRenderState.h
     Engine/Runtime/Rendering/DoodleFrameContext.h
