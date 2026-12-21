@@ -7,157 +7,105 @@
 
 #pragma once
 
-#include <cstddef>
-#include <memory>
-#include <mutex>
-#include <unordered_map>
-#include <vector>
+#include "Utility/DoodleCommon.h"
 
-#include <vulkan/vulkan_core.h>
-
+#include "DoodleGraphicsBuffer.h"
+#include "DoodleRenderPassAttachmentFormats.h"
+#include "DoodleRenderPassLayout.h"
+#include "DoodleVulkanConfig.h"
 #include "DoodleVulkanPipelineObject.h"
 
 namespace Doodle
 {
     //只在接口签名与成员指针里出现，完整定义留给源文件
     class DoodleVulkanDevice;
-    class DoodleSwapChain;
-    class DoodleDepthImages;
     class DoodleShader;
     struct DoodleFrameContext;
 
     /**
-     * 一次 pass 的管线侧资源
+     * 本帧各 pass 共用的输入
      *
-     * 只装这个 pass 自己需要的附件来源与描述符集；帧索引、图像索引、命令缓冲
-     * 与绘制项都在 DoodleFrameContext 里，由 Render 的第一个参数提供。
-     * 与 FrameContext 一样，只在本次 Render 期间有效。
+     * 只装跨 pass 共享的东西；pass 自己的附件与常量资源都在 pass 内部（拥有或借用）。
+     * 帧索引、图像索引、命令缓冲与绘制项都在 DoodleFrameContext 里，由 Render 的
+     * 第一个参数提供。与 FrameContext 一样，只在本次 Render 期间有效。
      *
-     * 命名口径：DoodleFrameContext 是整帧的输入与状态；本类是单个 pass 的
-     * 附件 / 描述符资源；初始化输入用 ...InitInfo。
+     * 命名口径：DoodleFrameContext 是整帧的输入与状态；本类是整帧共享的渲染资源；
+     * 初始化输入用 ...InitInfo。
      */
     struct DoodleRenderPassContext
     {
         /**
-         * 颜色附件的来源
-         */
-        const DoodleSwapChain& swapChain;
-
-        /**
-         * 深度附件的来源
-         */
-        const DoodleDepthImages& depthImages;
-
-        /**
-         * 本帧的 set 0：指向该在途帧 frame UBO 的描述符集
-         *
-         * 由 DoodleDescriptorManager 按 frameIndex 分配；集合在初始化时已把对应的
-         * UBO 接到 binding 0，pass 只绑不写
-         */
-        VkDescriptorSet frameUboDescriptorSet = VK_NULL_HANDLE;
-
-        /**
          * 每条绘制项对应的 set 1，与 frameContext.drawItems 等长、下标一一对应
+         *
+         * 由 DoodleDescriptorManager 按材质缓存，DoodleRenderPipeline 每帧解析一次；
+         * 所有用材质贴图的 pass 共用同一份结果 —— 材质的 set 1 布局按整个着色器
+         * 合并，在哪个 pass 的管线上都能绑。材质的着色器没有声明贴图时为
+         * VK_NULL_HANDLE，pass 不绑 set 1
          */
         const std::vector<VkDescriptorSet>& materialDescriptorSets;
     };
 
     /**
-     * 初始化 pass 时由调用方提供的共享服务
+     * 渲染 pass 基类：持有一种 pass 的全部管线与本 pass 的每帧常量资源
      *
-     * 里面全是借来的句柄，不归本 pass 所有，必须活得比它久。派生类原样收下
-     * 再转交给基类；以后基类要多用一项共享服务，往这里加字段即可，
-     * 各派生 pass 的 Initialize 签名与调用点都不用动。
+     * 一个实例对应一种 pass（EDoodleRenderPassType）。具体是哪种由派生类决定：
+     * DoodleForwardPass 是前向主 pass；以后阴影、延迟、后处理各派生一个。派生类在
+     * 构造时报上自己的类型，负责自己的附件与 Render 录制，并按自己的附件报出格式
+     * （GetAttachmentFormats：颜色 / 深度附件格式与采样数）；基类构造时按类型绑定 DoodleRenderPassLayout，
+     * 负责每个 pass 一份的每帧常量（UBO / 描述符集）与逐绘制项数据范围，以及「着色器 → 管线」
+     * 的创建、查找、持有与按附件格式原地重建。
      *
-     * 必填项用引用：漏填直接编译不过，不需要运行期检查；可空的句柄用值 + 默认值。
+     * **附件格式**：真相在派生类的附件来源里，派生类通过 GetAttachmentFormats 报。
+     * 基类记一份表里管线建的时候用的（m_attachmentFormats）：Initialize 时问一次记下，之后新建的
+     * 管线都按它建，表里始终是同一份格式。附件重建之后调 OnAttachmentsRecreated，
+     * 现取一份和它比，变了才原地重建全部管线。建管线只读这份记录、不碰附件。
      *
-     * passConfig 不在这里：它的生产者是派生类（附件格式由派生类自己的资源决定），
-     * 不是调用方输入。放进来的话会变成「调用方填了也会被覆盖」的字段。
-     */
-    struct DoodleRenderPassInitInfo
-    {
-        /**
-         * 已初始化的 Vulkan 设备
-         */
-        const DoodleVulkanDevice& device;
-
-        /**
-         * 驱动编译缓存
-         */
-        VkPipelineCache pipelineCompileCache = VK_NULL_HANDLE;
-
-        /**
-         * frame UBO 的描述符集布局，这个 pass 的所有管线布局都用它
-         *
-         * 归属：缓冲本体是 DoodleRenderPipeline::m_frameUbos，布局与集合由
-         * DoodleDescriptorManager 持有（m_frameUboDescriptorSetLayout /
-         * m_frameUboDescriptorSets）。本 pass 只拿布局建管线布局，拿集合
-         * （DoodleRenderPassContext::frameUboDescriptorSet）在 Render 时绑定。
-         *
-         * set 0 的内容改动落在 DoodleDescriptorManager::kFrameUboBinding 与
-         * DoodleUniformBufferObject 两处，必须同步
-         */
-        VkDescriptorSetLayout frameUboDescriptorSetLayout = VK_NULL_HANDLE;
-    };
-
-    /**
-     * 渲染 pass 基类：持有一个 pass 配置下的全部管线
+     * **每个着色器在本 pass 一条管线**：键是着色器资产指针。渲染状态、顶点 / 实例
+     * 格式、set 1 布局都是着色器描述的一部分，一个着色器在一个 pass 只有一份描述，
+     * 不存在同一着色器要多条管线的情况。多个材质共用同一个着色器时，GetPipeline
+     * 返回同一条管线；材质之间不同的是 set 1 与逐绘制项数据，不是管线。
      *
-     * 一个实例对应一种 pass 配置（颜色 / 深度附件格式与采样数）。具体是哪种 pass
-     * 由派生类决定：DoodleForwardPass 是前向主 pass；以后阴影、延迟、后处理各派生
-     * 一个。派生类负责自己的资源、pass 配置与 Render 录制；基类负责「描述 → 管线」
-     * 的查找、持有与批量重建。
+     * **按资产指针做键的前提**：着色器资产常驻，地址稳定（见 DoodleShader 的类注释）。
+     * 同样的字节码出现在两个着色器资产里属于资产配置的重复，由资产侧的检查拦下；
+     * 管线表不按内容去重，也因此不必对字节码做哈希与逐字节比对。
      *
-     * **查找键按内容计算**：字节码内容、渲染状态、顶点格式、实例格式。哈希只用来
-     * 分桶，命中后还要逐字节比对，所以哈希碰撞、对象地址被复用都不会拿错管线。
-     * 内容相同的两个着色器自动共用一条管线；以后做热重载、字节码变了，自然拿到新管线。
-     * set 1 布局不进键：字节码相同时反射出的布局定义也相同，而 Vulkan 认为定义相同的
-     * 布局彼此兼容（每个着色器资产的布局句柄不同，但定义一样）。
+     * **管线引用资产里的 pass 数据**：每条管线只记着色器 pass 数据的地址、不拷贝，
+     * 原地重建时直接读资产里那份，所以资产要活到它的管线不再重建为止。退出时资产
+     * 管理器先于渲染器销毁，那之后只剩 Destroy，不会再重建。以后卸载着色器时，
+     * 要先把它的管线从各 pass 的表里拆掉，再销毁资产。
      *
-     * **管线数量跟着「着色器 × 渲染状态 × pass」走，不跟着材质数量走。**
-     * 多个材质共用同一个着色器时，GetPipeline 返回同一条管线；材质之间不同的是
-     * set 1 与 push constant 的数据，不是管线。
+     * **管线对象稳定**：每条管线单独堆上分配（unique_ptr），GetPipeline 返回的
+     * 指针在 Destroy 之前一直有效。附件格式变化时 OnAttachmentsRecreated 原地重建，
+     * 交出去的指针照样有效。
      *
-     * **PipelineItem 稳定**：每个条目单独堆上分配（unique_ptr），GetPipeline 返回的
-     * 引用在 Destroy 之前一直有效 —— pass 自己的着色器 memo 会长期保存它。附件格式
-     * 变化时 RebuildPipelines 原地重建，交出去的引用照样有效。
+     * **常驻，不淘汰**：管线数量等于本 pass 有描述的着色器数量，与世界多大无关，
+     * 没有回收的必要。着色器资产同样常驻：大世界流式加载时卸载的是网格、贴图和
+     * 材质，不是着色器。
      *
-     * **常驻，不淘汰**：管线数量只取决于「着色器 × 渲染状态 × pass」，与世界多大
-     * 无关，没有回收的必要。着色器资产同样常驻：大世界流式加载时卸载的是网格、
-     * 贴图和材质，不是着色器。
-     *
-     * **加锁**：查找与插入都在锁内。现在只有渲染线程调用（材质加载不再碰管线表，
-     * 见 DoodleMaterial 的类注释）；以后要做后台并行预编译，再和任务系统一起定。
-     * 这一步直接在锁内建管线（同一时刻只编一条）；驱动编译缓存本身是内部同步的，
-     * 不拖后腿。
+     * **线程**：只有渲染线程使用，不加锁（材质加载不再碰管线表，见 DoodleMaterial 的
+     * 类注释）。以后要做后台并行预编译，再和任务系统一起定加锁范围 —— 管线表、附件
+     * 格式都要重新过一遍。
      *
      * **生命周期**：由 DoodleRenderPipeline 持有，排在描述符管理器与驱动编译缓存之后建、
-     * 之前拆 —— 原地重建时还要用到 set 0 布局与驱动编译缓存。Destroy 先拆管线，
-     * 再调派生类的 OnDestroy 拆这个 pass 自己的资源；派生类不要覆盖 Destroy。
-     * 以后着色器资产会比本类先销毁，于是这里的管线布局会比着色器的 set 1 布局活得久：
-     * 这是 Vulkan 允许的，set 布局只在创建管线布局时被读取一次，之后不再被访问；
-     * 原地重建也保留管线布局、不再读 set 1 布局。
+     * 之前拆 —— 原地重建时还要用到每帧常量的描述符集布局；驱动编译缓存由管线对象
+     * 在创建时自己取（全进程静态句柄，见 DoodleVulkanPipelineCompileCache），本类不持有。
+     * Destroy 先拆管线，再拆本 pass 的常量资源（池 → 布局 → UBO）。派生 pass 目前没有
+     * 自己要拆的资源（前向 pass 的附件是借的）；以后哪个 pass 自己持有资源（比如阴影
+     * pass 自己建 shadow map），在 Destroy 末尾加派生类的清理钩子，派生类不要覆盖 Destroy。
      *
-     * 不可复制：PipelineItem 里的管线各自持有句柄
+     * 不可复制：表里的管线各自持有句柄
      */
     class DoodleRenderPass
     {
-        /**
-         * 一条管线记录：重建所需的全部输入 + 建出来的管线
-         *
-         * 描述按值拷一份（字节码副本、渲染状态、顶点 / 实例格式、set 1 布局句柄）：
-         * 调用方的那份可能早就释放了，原地重建时要用的是这里的。
-         * set 1 布局句柄只在建管线布局时用过一次，原地重建保留布局、不再读它，
-         * 所以着色器资产先于本 pass 销毁之后它悬空也无妨
-         */
-        struct PipelineItem
-        {
-            DoodleVulkanPipelineShaderDescription shaderDescription;
-            DoodleVulkanPipelineObject pipeline;
-        };
-
     protected:
-        DoodleRenderPass() = default;
+        /**
+         * @param passType 这个 pass 是哪一种：基类按它绑本 pass 的布局（GetRenderPassLayout）与着色器的描述
+         */
+        explicit DoodleRenderPass(const EDoodleRenderPassType passType)
+            : m_passType(passType)
+            , m_passLayout(GetRenderPassLayout(passType))
+        {
+        }
 
     public:
         virtual ~DoodleRenderPass() = default;
@@ -166,9 +114,9 @@ namespace Doodle
         DoodleRenderPass& operator=(const DoodleRenderPass&) = delete;
 
         /**
-         * 销毁这个 pass 的全部管线，再让派生类拆自己的资源
+         * 销毁这个 pass 的全部管线与常量资源
          *
-         * 可以重复调用。派生类通过 OnDestroy 挂接自己的清理，不要覆盖本函数。
+         * 可以重复调用，从未初始化时调用也安全。派生类不要覆盖本函数（见类注释）。
          * 前置条件：GPU 已空闲、没有线程还在用这个 pass
          */
         virtual void Destroy();
@@ -177,12 +125,13 @@ namespace Doodle
          * 把一个 pass 录进给定的命令缓冲
          *
          * 帧级数据（命令缓冲、帧 / 图像索引、绘制项）从 frameContext 取；
-         * 本 pass 的附件来源与描述符集从 passContext 取。附件怎么转布局、
-         * 用哪条管线、怎么绑描述符与顶点缓冲、发多少 draw，都是这个 pass 的事；
-         * 命令缓冲的 begin / end 与提交归 DoodleVulkanManager。
+         * 本帧共享的材质描述符集从 passContext 取。pass 自己的附件与常量资源
+         * 由派生类持有（拥有或借用）。附件怎么转布局、用哪条管线、怎么绑描述符
+         * 与顶点缓冲、发多少 draw，都是这个 pass 的事；命令缓冲的 begin / end
+         * 与提交归 DoodleVulkanManager。
          *
          * @param frameContext 整帧的输入与状态；只在本次调用期间有效
-         * @param passContext 本 pass 的附件来源与描述符集；只在本次调用期间有效
+         * @param passContext 本帧各 pass 共用的材质描述符集；只在本次调用期间有效
          *
          * @note 前置条件：命令缓冲已经 begin、尚未 end；GPU 不会在本 pass
          *       录制期间改写它引用的附件
@@ -190,133 +139,158 @@ namespace Doodle
         virtual void Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) = 0;
 
         /**
+         * 本 pass 录制之前的每帧准备：写本帧的每帧常量（UpdatePassUbo）
+         *
+         * 由 DoodleRenderPipeline 在每个 pass 的 Render 之前调用，位置在 BeginFrame 的
+         * 帧栅栏之后 —— 栅栏保证这一帧的 UBO 不再被 GPU 读。不录任何命令。
+         *
+         * 非虚：调用时机与必做的步骤由基类定，派生类只实现其中的钩子（同 Initialize →
+         * GetAttachmentFormats 的分工）。与 PostRender 成对，命名取 Pre / Post 而不是
+         * Begin / End：Begin / End 在本工程指要配对收尾的作用域（BeginFrame / EndFrame、
+         * BeginTransferCommand / EndTransferCommand），也容易和 Render 里的
+         * vkCmdBeginRendering 混淆；这两个只是 Render 前后各一步，不开任何作用域。
+         *
+         * @param frameContext 整帧的输入与状态；只在本次调用期间有效
+         */
+        void PreRender(const DoodleFrameContext& frameContext);
+
+        /**
+         * 本 pass 录制之后的每帧收尾，与 PreRender 成对
+         *
+         * 由 DoodleRenderPipeline 在每个 pass 的 Render 之后、EndFrame 之前调用。
+         * 现在没有要做的事，是预留的位置：以后每个 pass 录完都要做的固定步骤放这里，
+         * 需要派生类参与时在这里调一个 protected 钩子，不改 pipeline 的调用。
+         *
+         * Render 抛异常时不会调到这里：不要依赖它释放 PreRender 拿到的东西。
+         *
+         * @param frameContext 整帧的输入与状态；只在本次调用期间有效
+         */
+        void PostRender(const DoodleFrameContext& frameContext);
+
+        /**
          * 预先建出这批着色器在这个 pass 里会用到的管线，不录任何命令
          *
          * 由 DoodleRenderPipeline 在取帧之前每帧调用，输入是待预热队列
          * 排空的那批「刚初始化成功的着色器」。每帧从队列重算预期状态，不依赖
-         * 调用方记住「预热过了」；稳态队列为空，派生类的本函数一次都不会被调用。
+         * 调用方记住「预热过了」；稳态队列为空，本函数一次都不会被调用。
          * 只解析管线，不碰附件、描述符集与命令缓冲。
          *
-         * 单位是着色器而不是绘制项：管线的身份只取决于「着色器 × 渲染状态 × pass」，
-         * 与绘制项数量无关。派生类各自决定怎么映射：前向 pass 按着色器解析；
-         * 以后的深度 / 阴影 pass 可能按网格与深度状态解析 —— 到那时输入要不要
-         * 加宽，由那个 pass 自己提出。
+         * 单位是着色器而不是绘制项：每个着色器在本 pass 只有一条管线，
+         * 与绘制项数量无关。默认实现按着色器创建本 pass 的管线（CreatePipeline，
+         * 已有即返回），没有本 pass 描述的着色器由它返回空、这里跳过 ——
+         * 队列里可能有别的 pass 专用的着色器。还不能建管线的 pass（附件格式未定）
+         * 覆盖成空实现；要按网格或深度状态创建管线的 pass，由那个 pass 自己覆盖。
          *
          * @param shaders 刚初始化成功、管线还没建的着色器
          *
-         * @throw 管线建不出来时向上抛（与 GetPipeline 同口径），由渲染管理器
+         * @throw 管线建不出来时向上抛（与 CreatePipeline 同口径），由渲染管理器
          *        在取帧之前抛给应用
          *
          * @note 可重复调用；已经建过的管线不会重建。前置条件：已初始化、未 Destroy
          */
-        virtual void WarmupShaders(const std::vector<const DoodleShader*>& shaders) = 0;
+        virtual void WarmupShaders(const std::vector<const DoodleShader*>& shaders);
 
         /**
-         * 换一套 pass 配置，原地重建这个 pass 的每一条管线
+         * 附件重建之后调用：按派生类现取的附件格式和表里管线建的时候用的那份比，
+         * 变了就原地重建这个 pass 的每一条管线
          *
-         * 附件格式变了（交换链重建换了格式、阴影图换了格式）时由派生类调用。
-         * 每条管线只换管线本身，管线布局与对象地址都不变，之前交出去的引用照样有效。
-         *
-         * 不比对新旧配置：要不要重建由调用方判断（DoodleForwardPass 自己比对），
-         * 这样相同格式也能强制走一遍这条路。
+         * 交换链重建（以后还有阴影图换格式）之后由 DoodleRenderPipeline 调用，每个 pass 都
+         * 通知，不管这次重建的是不是它的附件。只变尺寸、或附件没动时格式相同，管线不动
+         * （视口与剪裁是动态状态）。每条管线只换管线本身，管线布局与对象地址都不变，
+         * 之前交出去的引用照样有效。
          *
          * 某一条建失败时异常向上抛：失败之前的几条已经是新格式，失败的那条和之后的
-         * 还是旧格式（每条各自保证「建不出新的就留着旧的」），记录的 pass 配置保持旧值。
+         * 还是旧格式（每条各自保证「建不出新的就留着旧的」），记录的附件格式保持旧值。
          * 这条路只会因设备级故障走到，调用方随后走销毁流程，不再继续画
          *
-         * @note 前置条件：GPU 已空闲 —— 旧管线可能还被在途的命令引用着
+         * @note 前置条件：GPU 已空闲 —— 旧管线可能还被在途的命令引用着；派生类的附件
+         *       已经重建好；表里的着色器资产都还活着（管线按资产里的 pass 数据重建）
          */
-        void RebuildPipelines(const DoodleVulkanPipelinePassConfig& passConfig);
-
-        /**
-         * 取一条管线；没有就建一条
-         *
-         * 名字不体现「创建」：调用方只需要知道「给我这个描述对应的管线」。
-         * 首次未命中会创建管线（可能编译、可能抛异常）；之后同一份描述只查表。
-         * 返回的引用在 Destroy 之前一直有效。
-         *
-         * 线程安全：哈希在锁外算，查表与创建在锁内
-         *
-         * @throw std::invalid_argument / std::runtime_error 描述不合法或管线建不出来，
-         *        见 DoodleVulkanPipelineObject::Initialize。失败时表里不留任何东西
-         *
-         * @note 前置条件：已初始化、未 Destroy
-         */
-        [[nodiscard]] const DoodleVulkanPipelineObject& GetPipeline(const DoodleVulkanPipelineShaderDescription& shaderDescription);
-
-        /**
-         * 这个 pass 里有几条管线
-         *
-         * 验收与以后的调试界面都要看它：同一个着色器配了几种渲染状态、
-         * 有没有因为描述写法不同而白建了重复的管线
-         */
-        [[nodiscard]] std::size_t GetPipelineCount() const;
-
-        /**
-         * 当前的 pass 配置（按值返回，取的时候在锁内）
-         */
-        [[nodiscard]] DoodleVulkanPipelinePassConfig GetPassConfig() const;
+        void OnAttachmentsRecreated();
 
     protected:
         /**
-         * 绑定这个 pass 共用的服务与 pass 配置；此时还没有任何管线
+         * 绑定这个 pass 共用的设备、按本 pass 的契约建常量资源，并记下附件格式；
+         * 此时还没有任何管线
          *
-         * 由派生类在自己的 Initialize 里调用。派生类先按自己的附件算好 passConfig，
-         * 再连同调用方给的共享服务一起交给这里；基类不关心这个 pass 的颜色 /
+         * 由派生类在自己的 Initialize 里调用，把调用方给的设备原样交给这里；
+         * 每帧常量的绑定与大小、逐绘制项数据的范围由基类按构造时绑定的
+         * DoodleRenderPassLayout 取。附件格式由基类在这里向派生类要一次（GetAttachmentFormats）
+         * 记下，所以派生类要先绑好自己的附件来源再调这里。基类不关心这个 pass 的颜色 /
          * 深度附件从哪来。
          *
-         * @param initInfo 设备与两个共享句柄，都必须活得比本 pass 久
-         * @param passConfig 这种 pass 的附件格式与采样数
+         * @param device 已初始化的 Vulkan 设备，必须活得比本 pass 久
+         *
+         * @throw std::runtime_error 常量资源建不出来；失败时已经建出的部分会被收掉
          *
          * @note 前置条件：尚未初始化
          */
-        void Initialize(const DoodleRenderPassInitInfo& initInfo, const DoodleVulkanPipelinePassConfig& passConfig);
+        void Initialize(const DoodleVulkanDevice& device);
 
         /**
-         * 派生类拆自己的资源；基类已经先把管线拆完
+         * 确保某个着色器在本 pass 有管线；已经有就什么都不做
          *
-         * 此时基类的 device 仍然有效（句柄在 OnDestroy 返回之后才清空）。
-         * 可能在从未初始化时被调用，也可能被重复调用；实现要能处理这两种情况。
-         * 默认什么都不做。
+         * 只由预热路径（WarmupShaders）调用：会建管线、可能抛异常，必须发生在
+         * 录制任何命令之前。着色器没有本 pass 的描述时直接返回 —— 队列里
+         * 可能有别的 pass 专用的着色器，这是正常情况，不是错误。
+         *
+         * @throw 同 DoodleVulkanPipelineObject::Initialize：描述不合法或管线
+         *        建不出来，失败时表里不留任何东西
          */
-        virtual void OnDestroy() {}
+        void CreatePipeline(const DoodleShader& shader);
 
         /**
-         * 这个 pass 绑定的设备；OnDestroy 时仍然有效
+         * 取某个着色器在本 pass 的管线；没建过时返回 nullptr，不建
+         *
+         * 录制路径只走这里：纯查表、不创建、不抛。稳态下管线在着色器加载后
+         * 已经由 WarmupShaders 建好，未命中说明这个着色器没有本 pass 的描述
+         * （配置错误，或本就不该在本 pass 里画），由调用方决定跳过还是报告。
+         *
+         * 键是着色器资产。资产常驻、地址稳定（见类注释），表的大小只跟着着色器
+         * 数量走；OnAttachmentsRecreated 原地重建不改变管线对象地址，已返回的指针一直有效。
          */
-        [[nodiscard]] const DoodleVulkanDevice* GetDevice() const
-        {
-            return m_pDevice;
-        }
+        [[nodiscard]] const DoodleVulkanPipelineObject* GetPipeline(const DoodleShader& shader) const;
+
+        /**
+         * 把本帧的每帧常量写进这一帧对应的 per-pass UBO（m_passUbos[frameIndex].Write）
+         *
+         * 只由 PreRender 调用，时机见那里：帧栅栏之后、本 pass 录制之前，所以这一帧的 UBO
+         * 只能在这里写。每个 pass 写什么由派生类决定；基类给每个 pass 都建了 UBO，所以是
+         * 纯虚 —— 暂时没有常量要写的 pass 显式给空实现。
+         *
+         * @param frameContext 整帧的输入与状态；只在本次调用期间有效
+         */
+        virtual void UpdatePassUbo(const DoodleFrameContext& frameContext) = 0;
+
+        /**
+         * 本 pass 的颜色 / 深度附件格式与采样数，由派生类按自己的附件现取
+         *
+         * 基类只在两处问：Initialize 时记下第一份（m_attachmentFormats），附件重建后
+         * OnAttachmentsRecreated 再取一份来比。两处附件都在：调基类 Initialize 之前
+         * 派生类已经绑好附件来源，比对在附件重建之后。还没有附件的 pass（阴影骨架）
+         * 返回占位值
+         */
+        [[nodiscard]] virtual DoodleRenderPassAttachmentFormats GetAttachmentFormats() const = 0;
 
     private:
         /**
-         * 查找键的哈希：只用来分桶
-         *
-         * 与 IsSameKey 同口径：判等看的成员都要进哈希；set 1 布局两边都不看
-         */
-        [[nodiscard]] static std::size_t HashKey(const DoodleVulkanPipelineShaderDescription& shaderDescription);
-
-        /**
-         * 两份描述是不是同一个查找键：字节码逐字节、渲染状态逐成员、
-         * 顶点与实例格式，全部相等才算
-         */
-        [[nodiscard]] static bool IsSameKey(const DoodleVulkanPipelineShaderDescription& lhs,
-                                            const DoodleVulkanPipelineShaderDescription& rhs);
-
-        /**
-         * 建一条 PipelineItem 并插进表里
-         *
-         * 调用方必须已经持有 m_mutex（GetPipeline 在锁内调它，避免两个线程同时
-         * 为同一份描述各建一条）。失败时把刚插入的条目摘掉再抛
-         */
-        [[nodiscard]] PipelineItem& CreatePipelineItem(const std::size_t keyHash,
-                                                       const DoodleVulkanPipelineShaderDescription& shaderDescription);
-
-        /**
-         * 销毁表里的每条管线并清空；调用方必须已经持有 m_mutex
+         * 销毁表里的每条管线并清空
          */
         void DestroyPipelines();
+
+        /**
+         * 按本 pass 的契约建出每帧常量的 UBO、描述符集布局、池与集合（每在途帧一个）
+         *
+         * 任一步失败都把已经建出的部分收掉再抛。调用前 m_pDevice 已经绑定。
+         */
+        void CreatePassUboResources();
+
+        /**
+         * 销毁每帧常量的池、描述符集布局与 UBO；空句柄 / 未初始化时是空操作
+         *
+         * 顺序：池（集合随之失效）→ 布局 → UBO。必须在管线之后调用
+         */
+        void DestroyPassUboResources();
 
     private:
         /**
@@ -325,29 +299,67 @@ namespace Doodle
         const DoodleVulkanDevice* m_pDevice = nullptr;
 
         /**
-         * 驱动编译缓存，不持有
+         * 这个 pass 是哪一种；构造时定下，之后不变
          */
-        VkPipelineCache m_pipelineCompileCache = VK_NULL_HANDLE;
+        const EDoodleRenderPassType m_passType;
 
         /**
-         * frame UBO 描述符集布局，不持有；这个 pass 的所有管线布局都用它
+         * 管线表：着色器 → 本 pass 的管线
+         *
+         * 键是着色器资产指针：资产常驻、地址稳定（见类注释），规模只跟着着色器
+         * 数量走。管线原地重建不改变对象地址，已返回的引用一直有效；Destroy 时
+         * 连同条目一起清空
          */
-        VkDescriptorSetLayout m_frameUboDescriptorSetLayout = VK_NULL_HANDLE;
+        std::unordered_map<const DoodleShader*, std::unique_ptr<DoodleVulkanPipelineObject>> m_pipelines;
+
+    protected:
+        //以下字段派生 pass 直接访问。声明顺序即初始化顺序，不要把它们挪出这一段。
+        //派生类只读或按下面各条注释的约定使用：句柄与 UBO 的创建 / 销毁、附件格式的更新都归基类，
+        //派生类不要改写
 
         /**
-         * 这种 pass 当前的附件格式与采样数
+         * 本 pass 的契约；构造时按 pass 类型从 GetRenderPassLayout 取，
+         * 指向进程生命期的静态对象，不持有
+         *
+         * 派生 pass 录制时 vkCmdPushConstants 用其中的 drawItemDataRange；
+         * 基类建管线布局用的也是这一份
          */
-        DoodleVulkanPipelinePassConfig m_passConfig;
+        const DoodleRenderPassLayout& m_passLayout;
 
         /**
-         * 查找键哈希 → 管线记录。哈希只分桶：同一个桶里可能有内容不同的记录，
-         * 取的时候逐个 IsSameKey
+         * 表里管线建的时候用的附件格式与采样数：Initialize 时按 GetAttachmentFormats 记下，
+         * 新建的管线都按它建；格式变了，OnAttachmentsRecreated 把管线全部重建成功后才换
+         *
+         * 派生类只读：自己改它会让记录和表里的管线对不上
          */
-        std::unordered_multimap<std::size_t, std::unique_ptr<PipelineItem>> m_pipelineItems;
+        DoodleRenderPassAttachmentFormats m_passAttachmentFormats;
 
         /**
-         * 保护 m_pipelineItems 与 m_passConfig
+         * 每帧常量的 UBO：本 pass 每在途帧一块，HostWritable 类型
+         *
+         * 不随交换链重建：窗口缩放只改投影矩阵的内容，不改缓冲对象。
+         * 数量必须与 MAX_FRAMES_IN_FLIGHT 一致。
+         *
+         * 派生类只在 UpdatePassUbo 里按 frameIndex 写（Write，字节数不得超过创建时的大小）；
+         * 其他时候写会和 GPU 正在读的那一帧冲突
          */
-        mutable std::mutex m_mutex;
+        std::array<DoodleGraphicsBuffer, MAX_FRAMES_IN_FLIGHT> m_passUbos;
+
+        /**
+         * 本 pass 每帧常量的描述符集布局；这个 pass 的所有管线布局都用它
+         */
+        VkDescriptorSetLayout m_passUboDescriptorSetLayout = VK_NULL_HANDLE;
+
+        /**
+         * 每帧常量的描述符池；集合的寿命与池一致，随池一起失效
+         */
+        VkDescriptorPool m_passUboDescriptorPool = VK_NULL_HANDLE;
+
+        /**
+         * 每帧常量的描述符集：每在途帧一个，各自把该帧的 UBO 接到 binding 0
+         *
+         * 派生 pass 录制时按 frameIndex 取本帧那一个，在开画时绑定
+         */
+        std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_passUboDescriptorSets{};
     };
 }

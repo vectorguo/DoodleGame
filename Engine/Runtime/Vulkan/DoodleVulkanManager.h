@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "Utility/DoodleCommon.h"
+
 #include "DoodleCommandManager.h"
 #include "Rendering/DoodleFrameContext.h"
 #include "DoodleSwapChain.h"

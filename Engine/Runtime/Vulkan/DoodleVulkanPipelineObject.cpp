@@ -12,52 +12,47 @@
 #include "DoodleDepthImages.h"
 #include "DoodleShaderModule.h"
 #include "DoodleVulkanDevice.h"
+#include "DoodleVulkanPipelineCompileCache.h"
+#include "Rendering/DoodleShaderPass.h"
 
 namespace Doodle
 {
+    DoodleVulkanPipelineObject::~DoodleVulkanPipelineObject()
+    {
+        //统一销毁入口：显式 Destroy 之后已是空操作，只兜底没走过的路径
+        Destroy();
+    }
+
     void DoodleVulkanPipelineObject::Initialize(const DoodleVulkanPipelineInitInfo& info)
     {
-        //描述不合法时什么都不建：先查，再动设备
-        ValidateShaderDescription(info.shaderDescription);
-        if (info.frameUboDescriptorSetLayout == VK_NULL_HANDLE)
+        //输入不合法时什么都不建：先查，再动设备
+        ValidateShaderPass(info.shaderPass);
+        if (info.passUboDescriptorSetLayout == VK_NULL_HANDLE)
         {
-            throw std::invalid_argument("graphics pipeline: set 0 layout is null");
+            throw std::invalid_argument("graphics pipeline: per-frame constants descriptor set layout is null");
         }
 
         m_pDevice = &info.device;
+        //着色器侧输入只记地址：Rebuild 按同一份重建，寿命约定见 m_pShaderPass
+        m_pShaderPass = &info.shaderPass;
 
         //布局是管线的输入，先建布局再建管线。中途失败时把已经建出来的收掉，
-        //对象回到未初始化状态 —— 管线缓存只在成功之后才收下这个对象，
-        //失败的那份会被直接丢弃，没有人再来调 Destroy
+        //对象回到未初始化状态 —— 持有它的 pass 只在成功之后才收下这个对象，
+        //失败的那份会被直接丢弃，析构时 Destroy 是空操作
         try
         {
-            CreatePipelineLayout(info.frameUboDescriptorSetLayout, info.shaderDescription.materialDescriptorSetLayout);
-            m_graphicsPipeline = CreateGraphicsPipeline(info.pipelineCompileCache,
-                                                        info.passConfig,
-                                                        info.shaderDescription);
+            CreatePipelineLayout(info.passUboDescriptorSetLayout,
+                                 info.shaderDescriptorSetLayout,
+                                 info.pushConstantRange);
+            m_graphicsPipeline = CreateGraphicsPipeline(info.attachmentFormats);
         }
         catch (...)
         {
             DestroyPipelineLayout();
+            m_pShaderPass = nullptr;
             m_pDevice = nullptr;
             throw;
         }
-    }
-
-    void DoodleVulkanPipelineObject::Rebuild(VkPipelineCache pipelineCompileCache,
-                                         const DoodleVulkanPipelinePassConfig& passConfig,
-                                         const DoodleVulkanPipelineShaderDescription& shaderDescription)
-    {
-        if (m_pDevice == nullptr || m_pipelineLayout == VK_NULL_HANDLE)
-        {
-            throw std::logic_error("graphics pipeline: Rebuild called before Initialize");
-        }
-
-        //布局与附件格式无关，原样保留；只换管线本身。
-        //新的建出来之前不动旧的：CreateGraphicsPipeline 抛异常时旧管线仍然完好
-        const VkPipeline rebuiltPipeline = CreateGraphicsPipeline(pipelineCompileCache, passConfig, shaderDescription);
-        DestroyGraphicsPipeline();
-        m_graphicsPipeline = rebuiltPipeline;
     }
 
     void DoodleVulkanPipelineObject::Destroy()
@@ -70,54 +65,80 @@ namespace Doodle
         //逆着创建序拆：管线引用布局
         DestroyGraphicsPipeline();
         DestroyPipelineLayout();
+        m_pShaderPass = nullptr;
         m_pDevice = nullptr;
     }
 
-    void DoodleVulkanPipelineObject::ValidateShaderDescription(const DoodleVulkanPipelineShaderDescription& shaderDescription)
+    void DoodleVulkanPipelineObject::Rebuild(const DoodleRenderPassAttachmentFormats& attachmentFormats)
+    {
+        if (m_pDevice == nullptr || m_pipelineLayout == VK_NULL_HANDLE)
+        {
+            throw std::logic_error("graphics pipeline: Rebuild called before Initialize");
+        }
+
+        //布局与附件格式无关，原样保留；只换管线本身，着色器侧输入还是 Initialize 时记下的那份。
+        //新的建出来之前不动旧的：CreateGraphicsPipeline 抛异常时旧管线仍然完好
+        const VkPipeline rebuiltPipeline = CreateGraphicsPipeline(attachmentFormats);
+        DestroyGraphicsPipeline();
+        m_graphicsPipeline = rebuiltPipeline;
+    }
+
+    void DoodleVulkanPipelineObject::ValidateShaderPass(const DoodleShaderPass& shaderPass)
     {
         //字节码长度由 DoodleShaderModule 检查；这里只挡掉空的，让报错说清是哪个阶段
-        if (shaderDescription.vertexBytecode.empty())
+        if (shaderPass.vertexBytecode.empty())
         {
             throw std::invalid_argument("graphics pipeline: vertex shader bytecode is empty");
         }
-        if (shaderDescription.fragmentBytecode.empty())
+        if (shaderPass.fragmentBytecode.empty())
         {
             throw std::invalid_argument("graphics pipeline: fragment shader bytecode is empty");
         }
 
-        //NaN 不等于自己：带着它的渲染状态在缓存里永远查不到，每要一次就多建一条管线
-        const auto& renderState = shaderDescription.renderState;
+        //NaN 会让深度偏移参数失去意义，建出来的管线不可用
+        const auto& renderState = shaderPass.renderState;
         if (!std::isfinite(renderState.depthBiasConstantFactor) || !std::isfinite(renderState.depthBiasSlopeFactor))
         {
             throw std::invalid_argument("graphics pipeline: depth bias factors must be finite");
         }
     }
 
-    void DoodleVulkanPipelineObject::CreatePipelineLayout(VkDescriptorSetLayout frameUboDescriptorSetLayout, VkDescriptorSetLayout materialDescriptorSetLayout)
+    void DoodleVulkanPipelineObject::CreatePipelineLayout(VkDescriptorSetLayout passUboDescriptorSetLayout,
+                                                          VkDescriptorSetLayout shaderDescriptorSetLayout,
+                                                          VkPushConstantRange pushConstantRange)
     {
-        //set 0 负责整帧共享的数据（相机 view / proj 与主光源）；
-        //set 1 负责这个着色器的材质资源（现在是一张纹理）。分成两个集合而不是一个：
-        //UBO 按帧轮转，材质按资产共享，两者的更新频率和数量都不同。
+        //排在最前面的是本 pass 的每帧常量；后面的 set 1 负责这个着色器的材质贴图
+        //（几张由着色器自己声明）。分成两个集合而不是一个：UBO 按帧轮转，材质按资产共享。
         //
-        //set 0 是全工程那一个句柄、push constant 是全工程那一个范围：Vulkan 的
-        //布局兼容规则要求 set 0..N 与 push constant 范围都相同，管线才对 set N 兼容。
-        //所以换到另一条管线时，已经绑好的 set 0 不会失效。
+        //同一个 pass 内所有管线共用每帧常量的描述符集布局与 push constant 范围：
+        //Vulkan 的布局兼容规则要求 push constant 范围相同，且一个集合以及排在它前面的集合
+        //布局都相同，这个集合才兼容。每帧常量排在最前面，所以换管线时，已经绑好的每帧常量不会失效
         //
-        //不需要材质资源的着色器没有 set 1，布局里只放 set 0 —— 对 set 0 依旧兼容
+        //不需要材质资源的着色器没有 set 1，布局里只放每帧常量 —— 每帧常量依旧兼容
+        if (pushConstantRange.size > 0)
+        {
+            if (pushConstantRange.offset != 0 ||
+                pushConstantRange.size % 4 != 0 ||
+                pushConstantRange.size > 128)
+            {
+                throw std::invalid_argument("graphics pipeline: invalid push constant range");
+            }
+        }
+
         const VkDescriptorSetLayout setLayouts[]
         {
-            frameUboDescriptorSetLayout,
-            materialDescriptorSetLayout
+            passUboDescriptorSetLayout,
+            shaderDescriptorSetLayout
         };
-        const uint32_t setLayoutCount = materialDescriptorSetLayout != VK_NULL_HANDLE ? 2 : 1;
+        const uint32_t setLayoutCount = shaderDescriptorSetLayout != VK_NULL_HANDLE ? 2 : 1;
 
         const VkPipelineLayoutCreateInfo createInfo
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .setLayoutCount = setLayoutCount,
             .pSetLayouts = setLayouts,
-            .pushConstantRangeCount = 1,
-            .pPushConstantRanges = &kPushConstantRange
+            .pushConstantRangeCount = pushConstantRange.size > 0 ? 1u : 0u,
+            .pPushConstantRanges = pushConstantRange.size > 0 ? &pushConstantRange : nullptr
         };
 
         const auto result = vkCreatePipelineLayout(m_pDevice->GetLogicalDevice(), &createInfo, nullptr, &m_pipelineLayout);
@@ -136,12 +157,11 @@ namespace Doodle
         }
     }
 
-    VkPipeline DoodleVulkanPipelineObject::CreateGraphicsPipeline(VkPipelineCache pipelineCompileCache,
-                                                             const DoodleVulkanPipelinePassConfig& passConfig,
-                                                             const DoodleVulkanPipelineShaderDescription& shaderDescription) const
+    VkPipeline DoodleVulkanPipelineObject::CreateGraphicsPipeline(const DoodleRenderPassAttachmentFormats& attachmentFormats) const
     {
         const VkDevice logicalDevice = m_pDevice->GetLogicalDevice();
-        const DoodleRenderState& renderState = shaderDescription.renderState;
+        const DoodleShaderPass& shaderPass = *m_pShaderPass;
+        const DoodleRenderState& renderState = shaderPass.renderState;
 
         //先把所有可能抛异常的准备做完，再建着色器模块：模块是裸句柄，
         //建出来之后到销毁之前只剩 vkCreateGraphicsPipelines 这一步，中间不会再抛
@@ -153,23 +173,23 @@ namespace Doodle
         //VkPipelineVertexInputStateCreateInfo 里存的是裸指针、不拷贝内容，
         //所以它必须活到 vkCreateGraphicsPipelines 返回为止 —— 局部量正好满足
         const DoodleVertexInput vertexInput = DoodleVertexInput::Describe(
-            shaderDescription.vertexFormat, shaderDescription.instanceFormat);
+            shaderPass.vertexFormat, shaderPass.instanceFormat);
 
         //颜色混合：pass 有几个颜色附件就给几份，全部按渲染状态里同一种混合方式。
         //动态渲染下这个数量必须等于 VkPipelineRenderingCreateInfo 的颜色附件数
         //（VUID-VkGraphicsPipelineCreateInfo-renderPass-06055）
         const std::vector<VkPipelineColorBlendAttachmentState> colorBlendAttachments(
-            passConfig.colorFormats.size(),
+            attachmentFormats.colorFormats.size(),
             MakeColorBlendAttachment(renderState.blendMode));
 
         //着色器模块用局部变量管住寿命。vkCreateGraphicsPipelines 是拷贝语义：
         //它把编译结果存进管线对象，之后不再引用模块，所以函数返回前销毁即可。
         //这正是 DoodleShaderModule 做成静态工具类而不是一层的原因
-        const VkShaderModule vertShaderModule = DoodleShaderModule::CreateShaderModule(logicalDevice, shaderDescription.vertexBytecode);
+        const VkShaderModule vertShaderModule = DoodleShaderModule::CreateShaderModule(logicalDevice, shaderPass.vertexBytecode);
         VkShaderModule fragShaderModule = VK_NULL_HANDLE;
         try
         {
-            fragShaderModule = DoodleShaderModule::CreateShaderModule(logicalDevice, shaderDescription.fragmentBytecode);
+            fragShaderModule = DoodleShaderModule::CreateShaderModule(logicalDevice, shaderPass.fragmentBytecode);
         }
         catch (...)
         {
@@ -262,7 +282,7 @@ namespace Doodle
         const VkPipelineMultisampleStateCreateInfo multisampling
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .rasterizationSamples = passConfig.sampleCount,
+            .rasterizationSamples = attachmentFormats.sampleCount,
             .sampleShadingEnable = VK_FALSE
         };
 
@@ -283,18 +303,18 @@ namespace Doodle
         //约束退化成一句：这里声明的格式与数量，必须与录制时 vkCmdBeginRendering
         //给的附件视图一致。对不上校验层会在绘制时报出来，而不是在创建这里
         //
-        //格式来自 pass 配置：本类不再引用交换链与深度图组。pColorAttachmentFormats
-        //指向的数组只在本次创建调用期间被读取，pass 配置活过这次调用，够用
+        //格式由 pass 给：本类不再引用交换链与深度图组。pColorAttachmentFormats
+        //指向的数组只在本次创建调用期间被读取，attachmentFormats 活过这次调用，够用
         //
         //含模板分量时，stencil 那一栏必须一起填，且与深度相同；
         //只填 depth 不填 stencil，校验层会报两者不一致。
         //没有模板分量（或没有深度附件）时保持 VK_FORMAT_UNDEFINED（这里的零值语义）
-        const VkFormat depthFormat = passConfig.depthFormat;
+        const VkFormat depthFormat = attachmentFormats.depthFormat;
         const VkPipelineRenderingCreateInfo renderingCreateInfo
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-            .colorAttachmentCount = static_cast<uint32_t>(passConfig.colorFormats.size()),
-            .pColorAttachmentFormats = passConfig.colorFormats.data(),
+            .colorAttachmentCount = static_cast<uint32_t>(attachmentFormats.colorFormats.size()),
+            .pColorAttachmentFormats = attachmentFormats.colorFormats.data(),
             .depthAttachmentFormat = depthFormat,
             .stencilAttachmentFormat =
                 DoodleDepthImages::HasStencilComponent(depthFormat) ? depthFormat : VK_FORMAT_UNDEFINED
@@ -345,10 +365,18 @@ namespace Doodle
             .basePipelineIndex = -1
         };
 
-        //第二参数是驱动编译缓存：同一份着色器与状态再建一次时，驱动可以直接
-        //取上次的编译结果。它默认内部同步，多个线程同时建管线可以共用一个
+        //第二参数是驱动编译缓存，全进程一份，从静态入口取：同一份着色器与状态
+        //再建一次时，驱动可以直接取上次的编译结果。它默认内部同步，多个线程
+        //同时建管线可以共用一个；未初始化 / 已销毁时是 VK_NULL_HANDLE，
+        //Vulkan 把它当作「不使用缓存」
         VkPipeline graphicsPipeline = VK_NULL_HANDLE;
-        const auto result = vkCreateGraphicsPipelines(logicalDevice, pipelineCompileCache, 1, &pipelineInfo, nullptr, &graphicsPipeline);
+        const auto result = vkCreateGraphicsPipelines(
+            logicalDevice,
+            DoodleVulkanPipelineCompileCache::GetPipelineCache(),
+            1,
+            &pipelineInfo,
+            nullptr,
+            &graphicsPipeline);
 
         //不管成没成功，模块都已经没用了：成功时编译结果在管线里，失败时没有管线
         vkDestroyShaderModule(logicalDevice, fragShaderModule, nullptr);

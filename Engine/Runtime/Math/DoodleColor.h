@@ -7,10 +7,7 @@
 
 #pragma once
 
-#include <cmath>
-#include <type_traits>
-
-#include <glm/vec4.hpp>
+#include "Utility/DoodleCommon.h"
 
 namespace Doodle
 {

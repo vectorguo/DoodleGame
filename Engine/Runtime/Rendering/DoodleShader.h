@@ -7,16 +7,13 @@
 
 #pragma once
 
-#include <cstddef>
-#include <string_view>
-#include <vector>
-
-#include <vulkan/vulkan_core.h>
+#include "Utility/DoodleCommon.h"
 
 #include "Asset/DoodleAsset.h"
-#include "Rendering/DoodleRenderState.h"
+#include "Rendering/DoodleShaderProperty.h"
+#include "Rendering/DoodleShaderPass.h"
 #include "Rendering/DoodleVertex.h"
-#include "Vulkan/DoodleVulkanPipelineConfig.h"
+#include "Vulkan/DoodleRenderPassLayout.h"
 
 namespace Doodle
 {
@@ -24,151 +21,179 @@ namespace Doodle
     class DoodleVulkanDevice;
 
     /**
-     * 着色器资产：一对 SPIR-V（顶点 + 片元）+ 渲染状态 + 顶点 / 实例格式，
-     * 以及按反射结果建出来的 set 1 布局
+     * 一个 pass 的初始化输入：pass 类型、渲染状态与两段 SPIR-V
      *
-     * 放在 Rendering：它和网格、纹理、材质一样是「画什么」的内容；SPIR-V 怎么变成
-     * 管线是 Vulkan 层（DoodleVulkanPipelineObject / DoodleRenderPass）的事。
-     * 由 DoodleShaderLoader 按 Shaders/ 下的 *.shader.json 加载，资产管理器按路径缓存；
-     * 着色器资产常驻，大世界流式加载时卸载的是网格、贴图和材质，不是着色器。
+     * 由 DoodleShaderLoader 填好交给 DoodleShader::Initialize。
+     */
+    struct DoodleShaderPassInitInfo
+    {
+        /**
+         * 属于哪个 pass
+         */
+        EDoodleRenderPassType passType = EDoodleRenderPassType::Forward;
+
+        /**
+         * 这个 pass 的渲染状态
+         */
+        DoodleRenderState renderState;
+
+        /**
+         * 顶点着色器的 SPIR-V
+         */
+        std::vector<std::byte> vertexBytecode;
+
+        /**
+         * 片元着色器的 SPIR-V
+         */
+        std::vector<std::byte> fragmentBytecode;
+    };
+
+    /**
+     * 初始化着色器资产的全部输入
      *
-     * **本类不持有管线**：管线由渲染 pass 里的管线表统一创建与持有。着色器只提供
-     * 「着色器侧描述」（GetForwardPassDescription），由各个 pass 在录制 / 预热时
-     * 向自己的管线表要管线。内容相同的两个着色器资产会拿到同一条管线 ——
-     * 管线表按字节码内容做键。
+     * 字段都是必填：必填项用引用，漏填直接编译不过。以后加输入往这里加字段，
+     * Initialize 的签名不动。
+     */
+    struct DoodleShaderInitInfo
+    {
+        /**
+         * 已初始化的 Vulkan 设备
+         */
+        const DoodleVulkanDevice& device;
+
+        /**
+         * 顶点格式（资产级，所有 pass 共用）
+         */
+        EVertexFormat vertexFormat;
+
+        /**
+         * 实例格式（资产级，所有 pass 共用）
+         */
+        EInstanceFormat instanceFormat;
+
+        /**
+         * 每个 pass 一项；至少一项、不能重复、字节码长度合法
+         *
+         * 这几条由 DoodleShaderLoader 保证，Initialize 不核对。只在本次调用期间
+         * 读取，字节码会各拷一份进 pass 数据
+         */
+        const std::vector<DoodleShaderPassInitInfo>& passInitInfos;
+    };
+
+    /**
+     * 着色器资产：每个 pass 一对 SPIR-V + 渲染状态，以及一份 set 1 布局
      *
-     * **set 1 布局按反射建**：Initialize 反射两段字节码，按着色器真实声明的
-     * set 1 绑定（类型、数量、阶段）建布局，不在描述文件里手写一遍 —— 手写的那份
-     * 迟早和 GLSL 对不上。同时核对两条全工程约定，不符合就加载失败：
-     * - set 0 只能是 DoodleDescriptorManager::kFrameUboBinding 那一个 UBO（所有管线共用
-     *   set 0，换管线才不必重绑）；块大小不超过 DoodleUniformBufferObject；
-     * - push constant 只能落在 DoodleVulkanPipelineObject::kPushConstantRange 之内。
-     * 材质 set 1 独立之前还有一条临时约束：set 1 必须与
-     * DoodleDescriptorManager::kTextureBinding 定义相同（一张片元阶段采样的纹理），
-     * 因为纹理集合仍由描述符管理器按纹理分配。
+     * 放在 Rendering：它和网格、纹理、材质一样是「画什么」的内容；把 SPIR-V
+     * 变成管线是 Vulkan 层的事。
      *
-     * 现在只有前向 pass。阴影 / 深度预渲染落地时，描述文件每个 pass 一节、本类按 pass
-     * 各给一份着色器侧描述，每个 pass 按自己的那份描述取管线 —— 材质不感知 pass。
+     * **只能由 DoodleShaderLoader 创建**：构造、Initialize 与 Destroy 都是私有
+     * 的，loader 是友元。着色器资产常驻、地址稳定 —— 预热队列和各 pass 的管线表
+     * 都按这份地址引用它，loader 之外创建会留下悬空指针。
      *
-     * 生命周期：资产管理器先于渲染器销毁，所以 set 1 布局会比管线表里用它建的
-     * 管线布局先销毁 —— Vulkan 允许：set 布局只在创建管线布局时被读取一次。
+     * **本类不持有管线**：管线由各渲染 pass 的管线表创建和持有。本类按 pass
+     * 提供一份 DoodleShaderPass（GetPass），供各 pass 在录制 / 预热时取用。
+     *
+     * **set 1 整个着色器一份**：各 pass 的属性合并成一张属性表，只建一份布局，
+     * 所有 pass 的管线共用。反射与契约核对由 DoodleShaderReflection 完成，不符合
+     * 就加载失败。
+     *
+     * 生命周期：资产先于渲染器销毁。set 1 布局会先于用它建的管线布局和材质集合
+     * 销毁，Vulkan 允许这种顺序（布局只在创建管线布局时读一次）；销毁之后管线
+     * 不会再按 pass 数据地址重建。
      */
     class DoodleShader : public DoodleAsset
     {
-    public:
-        /**
-         * 运行时动态创建：没有资产路径，不能被序列化
-         */
-        DoodleShader() = default;
+        friend class DoodleShaderLoader;
 
+    private:
         /**
-         * 文件资产：路径交给 DoodleAsset 保存并校验非空
+         * 只能由 DoodleShaderLoader 创建：路径交给 DoodleAsset 保存并校验非空
          *
          * @param assetPath 描述文件的路径，如 "Shaders/lit.shader.json"
          */
         explicit DoodleShader(std::string_view assetPath);
 
         /**
-         * 反射两段字节码、核对约定、建 set 1 布局，并记下前向 pass 的着色器侧描述
+         * 反射各 pass 的字节码、核对两份契约、建 set 1 布局，并记下各 pass 的描述
          *
-         * 先反射与核对，全部通过才动设备：不合法的着色器什么都不建。
-         * 字节码各拷一份留在描述里 —— pass 还要拿它向管线表要管线
+         * 先反射与核对，全部通过才动设备：不合法就什么都不建。
          *
-         * @param device 已初始化的 Vulkan 设备
-         * @param vertexBytecode 顶点着色器的 SPIR-V
-         * @param fragmentBytecode 片元着色器的 SPIR-V
-         * @param renderState 前向 pass 的渲染状态
-         * @param vertexFormat 顶点格式
-         * @param instanceFormat 实例格式
+         * @param info 设备、顶点 / 实例格式与各 pass 的输入
          *
-         * @throw std::runtime_error 字节码反射失败、阶段不对，或违反上面的约定
-         * @note 前置条件：尚未初始化
+         * @throw std::runtime_error 反射失败，或违反 DoodleRenderPassLayout /
+         *        DoodleShaderProperty.h 的约定
+         * @note 前置条件：尚未初始化；passInitInfos 满足 DoodleShaderInitInfo 里的约定
          */
-        void Initialize(const DoodleVulkanDevice& device,
-                        const std::vector<std::byte>& vertexBytecode,
-                        const std::vector<std::byte>& fragmentBytecode,
-                        const DoodleRenderState& renderState,
-                        EVertexFormat vertexFormat,
-                        EInstanceFormat instanceFormat);
+        void Initialize(const DoodleShaderInitInfo& info);
 
         /**
-         * 销毁 set 1 布局；可以重复调用
+         * 销毁 set 1 布局、清空各 pass 的描述；可重复调用，由 loader 的 DestroyAsset 调用
          *
-         * @note 前置条件：没有人还要用它建管线布局。已经建好的管线布局不受影响
+         * @note 前置条件：没有管线还要按它的 pass 数据原地重建（管线只记地址）
          */
         void Destroy();
 
+    public:
         /**
-         * 前向 pass 的着色器侧描述：字节码、渲染状态、顶点 / 实例格式与本着色器的
-         * set 1 布局
+         * 取某个 pass 的数据；没有该 pass 时返回 nullptr
          *
-         * 前向 pass 录制 / 预热时把它交给自己的管线表（DoodleRenderPass::GetPipeline）
+         * 返回的指针在 Destroy 之前有效。
          */
-        [[nodiscard]] const DoodleVulkanPipelineShaderDescription& GetForwardPassDescription() const
+        [[nodiscard]] const DoodleShaderPass* GetPass(EDoodleRenderPassType pass) const;
+
+        /**
+         * 这个着色器的属性，按 binding 升序；没有声明属性时为空
+         *
+         * 材质加载器按属性名核对材质文件，描述符管理器按属性写材质的 set 1。
+         * 在 Destroy 之前有效。
+         */
+        [[nodiscard]] const std::vector<DoodleShaderProperty>& GetShaderProperties() const
         {
-            return m_forwardPassDescription;
+            return m_shaderProperties;
+        }
+
+        /**
+         * 这个着色器的 set 1 布局，所有 pass 共用；没有声明属性时为 VK_NULL_HANDLE
+         *
+         * 描述符管理器按它给用这个着色器的材质分配 set 1。
+         */
+        [[nodiscard]] VkDescriptorSetLayout GetShaderDescriptorSetLayout() const
+        {
+            return m_shaderDescriptorSetLayout;
         }
 
     private:
         /**
-         * 反射出来的一个描述符绑定；两个阶段都声明了同一个绑定时合并成一项
-         */
-        struct ReflectedBinding
-        {
-            uint32_t set = 0;
-            uint32_t binding = 0;
-            VkDescriptorType descriptorType = VK_DESCRIPTOR_TYPE_MAX_ENUM;
-            uint32_t descriptorCount = 0;
-            VkShaderStageFlags stageFlags = 0;
-
-            /**
-             * uniform / storage 块的字节数（最后一个成员的末尾）；其它类型为 0
-             */
-            uint32_t blockSize = 0;
-        };
-
-        /**
-         * 反射一段字节码，把它的描述符绑定合并进 bindings、push constant 用到的区间追加进
-         * pushConstantRanges
+         * 按属性表建这个着色器的 set 1 布局
          *
-         * @param bytecode SPIR-V
-         * @param expectedStage 这段字节码应当是哪个阶段；入口点必须叫 main
-         * @throw std::runtime_error 反射失败、阶段或入口点不对、同一个绑定在两个阶段声明得不一样
-         */
-        static void ReflectStage(const std::vector<std::byte>& bytecode,
-                                 VkShaderStageFlagBits expectedStage,
-                                 std::vector<ReflectedBinding>& bindings,
-                                 std::vector<VkPushConstantRange>& pushConstantRanges);
-
-        /**
-         * 核对 set 0 与 push constant 符合全工程约定，挑出 set 1 的绑定
+         * 每个属性是一个数量为 1 的 combined image sampler —— 已由DoodleShaderReflection 核对过
          *
-         * @return set 1 的布局绑定，按 binding 升序
-         * @throw std::runtime_error 违反约定（见类注释）
+         * @return 建好的布局；属性表为空时返回 VK_NULL_HANDLE
          */
-        [[nodiscard]] static std::vector<VkDescriptorSetLayoutBinding> ValidateInterface(
-            const std::vector<ReflectedBinding>& bindings,
-            const std::vector<VkPushConstantRange>& pushConstantRanges);
-
-        /**
-         * 按 set 1 的绑定建布局，句柄写进 m_forwardPassDescription.materialDescriptorSetLayout
-         */
-        void CreateMaterialSetLayout(const std::vector<VkDescriptorSetLayoutBinding>& materialBindings);
-
-        /**
-         * 一个阶段的可读名字，只用于报错
-         */
-        [[nodiscard]] static const char* GetStageName(VkShaderStageFlagBits stage);
+        [[nodiscard]] VkDescriptorSetLayout CreateShaderDescriptorSetLayout() const;
 
     private:
         /**
-         * Vulkan设备层，在 Initialize 时绑定
+         * Vulkan 设备，在 Initialize 时绑定
          */
         const DoodleVulkanDevice* m_pDevice = nullptr;
 
         /**
-         * 前向 pass 的着色器侧描述。其中的 materialDescriptorSetLayout 由本类持有，Destroy 时销毁
+         * 每个 pass 一份数据，按 pass 做键；没有的 pass 不在表里
+         *
+         * 只在 Initialize 里插入、不再增删，所以节点地址稳定、GetPass 返回的指针一直有效。
+         * 查找只用 find（operator[] 会插入空数据）
          */
-        DoodleVulkanPipelineShaderDescription m_forwardPassDescription;
+        std::map<EDoodleRenderPassType, DoodleShaderPass> m_passes;
+
+        /**
+         * 属性表：各 pass 的 set 1 合并后的结果，按 binding 升序；也是建set 1 布局的输入
+         */
+        std::vector<DoodleShaderProperty> m_shaderProperties;
+
+        /**
+         * 整个着色器的 set 1 布局，Destroy 时销毁；没有属性时为 VK_NULL_HANDLE
+         */
+        VkDescriptorSetLayout m_shaderDescriptorSetLayout = VK_NULL_HANDLE;
     };
 }

@@ -7,18 +7,58 @@
 
 #pragma once
 
-#include <string_view>
-#include <vector>
-
-#include <vulkan/vulkan_core.h>
+#include "Utility/DoodleCommon.h"
 
 #include "Asset/DoodleAsset.h"
-#include "DoodleSubmesh.h"
 #include "DoodleVertex.h"
 #include "Vulkan/DoodleGraphicsBuffer.h"
 
 namespace Doodle
 {
+    /**
+     * 网格里一段共用同一材质的连续索引区间
+     *
+     * 它不是一份独立的顶点 / 索引缓冲：拍平后的网格仍然只有一对缓冲，
+     * 子网格只是其中的切片。三个字段正好是 vkCmdDrawIndexed 需要的
+     * firstIndex / indexCount 与「用哪个材质」的槽号，所以分段绘制不需要
+     * 为每段另建资源，换段时只换这几个数。
+     *
+     * 放在 Rendering：它和 DoodleDrawItem 一样是绘制侧的数据形状，不碰任何
+     * Vulkan 句柄。DoodleMesh（本头文件）与导入器（Asset）都引用它；同目录的
+     * DoodleMesh 自己去持有 Vulkan 侧的 DoodleGraphicsBuffer。
+     *
+     * 三个字段都是 uint32_t，与索引类型和 vkCmdDrawIndexed 的参数一致：
+     * 索引缓冲本身就是 uint32_t，firstIndex / indexCount 直接透传。
+     *
+     * 区间按构造保证有序、首尾相接、覆盖整个索引缓冲 —— 导入器逐段顺序发射三角形。
+     * DoodleMesh::Initialize 会校验这条不变量；materialIndex 槽号的合法性由
+     * DoodleMeshRenderer 按网格的材质槽数保证（槽表归 renderer 所有，
+     * 元素指向共享材质资产）。
+     */
+    struct DoodleSubmesh
+    {
+        /**
+         * 该段第一个索引在索引缓冲里的下标
+         *
+         * 是索引下标，不是字节偏移：vkCmdBindIndexBuffer 的 offset 才是字节偏移，
+         * vkCmdDrawIndexed 的 firstIndex 是这里这个数
+         */
+        uint32_t firstIndex = 0;
+
+        /**
+         * 该段的索引条数，直接作为 vkCmdDrawIndexed 的 indexCount
+         */
+        uint32_t indexCount = 0;
+
+        /**
+         * 材质槽：DoodleMeshRenderer 材质表里的下标
+         *
+         * 导入器按首次使用顺序从 0 连续分配；同一份网格的不同 renderer 可以
+         * 给同一个槽配不同的 DoodleMaterial
+         */
+        uint32_t materialIndex = 0;
+    };
+
     /**
      * 一份网格资产：顶点缓冲 + 索引缓冲 + 子网格区间 + 顶点格式标签
      *
@@ -40,8 +80,9 @@ namespace Doodle
      * 各自配不同材质资产，资产缓存不会和外观绑死。
      *
      * 顶点格式跟着网格走：Initialize 从顶点类型（TVertex::kVertexFormat）取得
-     * 格式并保存在这里，绘制端按它选管线（管线缓存的键里含这一维）。本类不
-     * 理解格式的内存布局 —— 那是 DoodleVertex.h 的事，这里只记一个枚举值。
+     * 格式并保存在这里。绘制它的管线按着色器资产声明的顶点格式建，两份必须
+     * 一致，网格的数据才会被正确读取。本类不理解格式的内存布局 —— 那是
+     * DoodleVertex.h 的事，这里只记一个枚举值。
      *
      * 资产路径与「运行时动态创建」的约定在基类 DoodleAsset 里：文件资产的
      * 路径就是 loader 的缓存键，空串表示动态创建、不能序列化。本类只关心
@@ -145,8 +186,8 @@ namespace Doodle
         /**
          * 顶点格式：这份网格的顶点缓冲按哪种布局组织
          *
-         * 绘制端按它选管线（管线缓存的键里含这一维），所以格式跟着网格走，
-         * 不只跟着管线走。Initialize 时由 TVertex::kVertexFormat 写入；
+         * 绘制它的管线按着色器资产声明的顶点格式建，两者必须一致。格式跟着
+         * 网格走，不只跟着着色器走。Initialize 时由 TVertex::kVertexFormat 写入；
          * 在此之前读到的是枚举的 0 值，和缓冲为空一样属于「未初始化」
          */
         [[nodiscard]] EVertexFormat GetVertexFormat() const

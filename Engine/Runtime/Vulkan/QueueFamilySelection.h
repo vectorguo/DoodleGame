@@ -6,9 +6,7 @@
 //
 #pragma once
 
-#include <algorithm>
-#include <optional>
-#include <vector>
+#include "Utility/DoodleCommon.h"
 
 namespace Doodle
 {

@@ -7,34 +7,29 @@
 
 #include "DoodleDescriptorManager.h"
 
+#include <array>
 #include <stdexcept>
 #include <string>
 
+#include "DoodleVulkanConfig.h"
 #include "DoodleVulkanDevice.h"
 #include "Rendering/DoodleMaterial.h"
-#include "Rendering/DoodleShaderData.h"
+#include "Rendering/DoodleShaderProperty.h"
+#include "Rendering/DoodleShader.h"
 
 namespace Doodle
 {
-    void DoodleDescriptorManager::Initialize(
-        const DoodleVulkanDevice& device,
-        const std::array<DoodleGraphicsBuffer, MAX_FRAMES_IN_FLIGHT>& frameUbos)
+    void DoodleDescriptorManager::Initialize(const DoodleVulkanDevice& device)
     {
         m_pDevice = &device;
 
-        //布局先建：集合按布局分配，管线布局也要读它们 —— 门面在本函数之后才建管线
-        CreateFrameUboDescriptorSetLayout();
-        CreateMaterialDescriptorSetLayout();
+        //第一块池先建好，之后按需追加。集合按材质在第一次绘制时分配：
+        //布局来自材质的着色器，本类自己不持有 set 1 布局
+        AddMaterialDescriptorPool();
 
-        //frame UBO 的池/集合：集合引用 UBO 缓冲，所以 UBO 必须先建好
-        CreateFrameUboDescriptorPool();
-        CreateFrameUboDescriptorSets(frameUbos);
-
-        //纹理集合与默认白图：默认白图上传要借命令管理器的传输池，
+        //默认白图：材质没配的贴图属性都绑它。上传要借命令管理器的传输池，
         //所以调用方必须先初始化命令管理器
-        AddTextureDescriptorPool();
         CreateDefaultTexture();
-        m_defaultTextureDescriptorSet = GetOrCreateTextureDescriptorSet(m_defaultTexture);
     }
 
     void DoodleDescriptorManager::Destroy()
@@ -44,104 +39,36 @@ namespace Doodle
             return;
         }
 
-        //纹理池引用默认白图与纹理资产，先拆池，再拆默认白图；
-        //每帧池引用 UBO，由门面保证先于 UBO 销毁
-        DestroyTextureDescriptorPools();
-        m_textureDescriptorSets.clear();
+        //池里的集合引用着默认白图与贴图资产：先拆池，再拆默认白图
+        DestroyMaterialDescriptorPools();
+        m_materialDescriptorSets.clear();
         m_drawItemMaterialDescriptorSets.clear();
         DestroyDefaultTexture();
-
-        DestroyFrameUboDescriptorPool();
-
-        //布局最后拆：从它们分配的集合已经随池一起失效。管线布局只在创建时
-        //读过它们，门面也已经先把管线销毁了
-        DestroyDescriptorSetLayout(m_materialDescriptorSetLayout);
-        DestroyDescriptorSetLayout(m_frameUboDescriptorSetLayout);
 
         m_pDevice = nullptr;
     }
 
-    VkDescriptorSet DoodleDescriptorManager::GetFrameUboDescriptorSet(const uint32_t frameIndex) const
-    {
-        return m_frameUboDescriptorSets[frameIndex];
-    }
-
     const std::vector<VkDescriptorSet>& DoodleDescriptorManager::ResolveMaterialDescriptorSets(const std::vector<DoodleDrawItem>& drawItems)
     {
-        //第一次用到的纹理在这里分配集合；没有配置纹理的材质用默认白图。
-        //结果与 drawItems 等长，录制侧按同一下标取用 —— 顺序不能错开
+        //第一次用到的材质在这里分配集合。结果与 drawItems 等长，
+        //录制侧按同一下标取用 —— 顺序不能错开
         m_drawItemMaterialDescriptorSets.clear();
         m_drawItemMaterialDescriptorSets.reserve(drawItems.size());
         for (const DoodleDrawItem& drawItem : drawItems)
         {
-            const DoodleTexture* pTexture = drawItem.pMaterial->GetTexture();
-            m_drawItemMaterialDescriptorSets.push_back(
-                pTexture != nullptr ? GetOrCreateTextureDescriptorSet(*pTexture)
-                                    : m_defaultTextureDescriptorSet);
+            m_drawItemMaterialDescriptorSets.push_back(GetOrCreateMaterialDescriptorSet(*drawItem.pMaterial));
         }
         return m_drawItemMaterialDescriptorSets;
     }
 
-    void DoodleDescriptorManager::CreateFrameUboDescriptorSetLayout()
-    {
-        //binding 0 对应每个着色器里 layout(set = 0, binding = 0) 的 UBO 块（声明在
-        //Shaders/Include/DoodleInterface.glsl）。stageFlags 必须覆盖真正读它的阶段：
-        //顶点阶段读 view / proj，片元阶段读光源字段。少写片元阶段的话，片元里读到的是
-        //未定义值，校验层会在绘制时报 stage 不匹配 —— 声明得准，问题就不会跑到画面上
-        constexpr VkDescriptorSetLayoutCreateInfo layoutInfo
-        {
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = 1,
-            .pBindings = &kFrameUboBinding
-        };
-
-        if (vkCreateDescriptorSetLayout(m_pDevice->GetLogicalDevice(), &layoutInfo,
-                                        nullptr, &m_frameUboDescriptorSetLayout) != VK_SUCCESS)
-        {
-            throw std::runtime_error("failed to create descriptor set layout!");
-        }
-    }
-
-    void DoodleDescriptorManager::CreateMaterialDescriptorSetLayout()
-    {
-        //set 1 binding 0：一张被采样的纹理，只有片元阶段采样（顶点阶段不读它）；
-        //采样器随纹理一起写入，不是编译期固定的（pImmutableSamplers 为空）。
-        //
-        //与 set 0 分开的理由是更新频率和数量：set 0 每帧一份 UBO，随帧轮转；
-        //这里每个材质一张纹理，按资产共享。混进同一个集合意味着每张纹理
-        //都要复制 N 份 UBO，或者每帧重写所有材质集合
-        constexpr VkDescriptorSetLayoutCreateInfo layoutInfo
-        {
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = 1,
-            .pBindings = &kTextureBinding
-        };
-
-        if (vkCreateDescriptorSetLayout(m_pDevice->GetLogicalDevice(), &layoutInfo,
-                                        nullptr, &m_materialDescriptorSetLayout) != VK_SUCCESS)
-        {
-            throw std::runtime_error("failed to create texture descriptor set layout!");
-        }
-    }
-
-    void DoodleDescriptorManager::DestroyDescriptorSetLayout(VkDescriptorSetLayout& descriptorSetLayout) const
-    {
-        if (descriptorSetLayout != VK_NULL_HANDLE)
-        {
-            vkDestroyDescriptorSetLayout(m_pDevice->GetLogicalDevice(), descriptorSetLayout, nullptr);
-            descriptorSetLayout = VK_NULL_HANDLE;
-        }
-    }
-
     VkDescriptorPool DoodleDescriptorManager::CreateDescriptorPool(
-        VkDescriptorType type,
+        const VkDescriptorType type,
         const uint32_t descriptorCount,
         const uint32_t maxSets) const
     {
-        //两组池的公共约定：只声明一种描述符，且不单独释放集合（flags = 0）。
+        //池的公共约定：只声明一种描述符，且不单独释放集合（flags = 0）。
         //descriptorCount 与 maxSets 分开传而不是共用同一个值：Vulkan 里它们是
-        //两个量，当前两组池恰好都满足「每个集合占一个描述符」，将来材质 set
-        //增加取样器后前者就不再等于后者
+        //两个量，一个材质集合占几个描述符由它的着色器决定
         const VkDescriptorPoolSize poolSize
         {
             .type = type,
@@ -177,91 +104,30 @@ namespace Doodle
         }
     }
 
-    void DoodleDescriptorManager::CreateFrameUboDescriptorPool()
+    void DoodleDescriptorManager::AddMaterialDescriptorPool()
     {
-        //每在途帧一个 UBO，集合数与之相同
-        m_frameUboDescriptorPool = CreateDescriptorPool(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                                                        MAX_FRAMES_IN_FLIGHT,
-                                                        MAX_FRAMES_IN_FLIGHT);
-    }
-
-    void DoodleDescriptorManager::DestroyFrameUboDescriptorPool()
-    {
-        DestroyDescriptorPool(m_frameUboDescriptorPool);
-        m_frameUboDescriptorSets.fill(VK_NULL_HANDLE);
-    }
-
-    void DoodleDescriptorManager::CreateFrameUboDescriptorSets(const std::array<DoodleGraphicsBuffer, MAX_FRAMES_IN_FLIGHT>& frameUbos)
-    {
-        //pSetLayouts 要求「每个集合一个布局句柄」，不会自动广播同一个布局，
-        //所以即使所有集合共用同一份布局，也要把它重复 N 次
-        std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, m_frameUboDescriptorSetLayout);
-
-        const VkDescriptorSetAllocateInfo allocInfo
-        {
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = m_frameUboDescriptorPool,
-            .descriptorSetCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT),
-            .pSetLayouts = layouts.data()
-        };
-
-        m_frameUboDescriptorSets.fill(VK_NULL_HANDLE);
-        if (vkAllocateDescriptorSets(m_pDevice->GetLogicalDevice(), &allocInfo, m_frameUboDescriptorSets.data()) != VK_SUCCESS)
-        {
-            throw std::runtime_error("failed to allocate descriptor sets!");
-        }
-
-        //把第 i 块 UBO 接到第 i 个集合的 binding 0。
-        //这一步是 host 侧更新，不是录制命令；集合在首次绘制前写完，之后不再改
-        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
-        {
-            const VkDescriptorBufferInfo bufferInfo
-            {
-                .buffer = frameUbos[i].GetBuffer(),
-                .offset = 0,
-                .range = sizeof(DoodleUniformBufferObject)
-            };
-
-            const VkWriteDescriptorSet descriptorWrite
-            {
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = m_frameUboDescriptorSets[i],
-                .dstBinding = 0,
-                .dstArrayElement = 0,
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                .pBufferInfo = &bufferInfo
-            };
-
-            vkUpdateDescriptorSets(m_pDevice->GetLogicalDevice(), 1, &descriptorWrite, 0, nullptr);
-        }
-    }
-
-    void DoodleDescriptorManager::AddTextureDescriptorPool()
-    {
-        //每块池装 TEXTURE_DESCRIPTOR_SETS_PER_POOL 个 combined image sampler 集合。
+        //每块池装 MATERIAL_DESCRIPTOR_SETS_PER_POOL 个材质集合；贴图描述符按每个集合
+        //最多 kMaxShaderProperties 个属性预留 —— 一个集合不管几个属性，都放得进一块新池。
         //池满时再调本函数追加，块大小只是分配策略，不是总量上限
         auto descriptorPool = CreateDescriptorPool(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                 TEXTURE_DESCRIPTOR_SETS_PER_POOL,
-                                 TEXTURE_DESCRIPTOR_SETS_PER_POOL);
-        m_textureDescriptorPools.push_back(descriptorPool);
+                                                   MATERIAL_DESCRIPTOR_SETS_PER_POOL * kMaxShaderProperties,
+                                                   MATERIAL_DESCRIPTOR_SETS_PER_POOL);
+        m_materialDescriptorPools.push_back(descriptorPool);
     }
 
-    void DoodleDescriptorManager::DestroyTextureDescriptorPools()
+    void DoodleDescriptorManager::DestroyMaterialDescriptorPools()
     {
-        for (VkDescriptorPool& descriptorPool : m_textureDescriptorPools)
+        for (VkDescriptorPool& descriptorPool : m_materialDescriptorPools)
         {
             DestroyDescriptorPool(descriptorPool);
         }
-        m_textureDescriptorPools.clear();
-
-        m_defaultTextureDescriptorSet = VK_NULL_HANDLE;
+        m_materialDescriptorPools.clear();
     }
 
     void DoodleDescriptorManager::CreateDefaultTexture()
     {
-        //1×1 白图：材质没有配置纹理时绑定它。着色器因此只有一条采样路径，
-        //不需要在片元里为「有没有纹理」写分支
+        //1×1 白图：材质没配的贴图属性绑定它。着色器因此只有一条采样路径，
+        //不需要在片元里为「有没有贴图」写分支
         constexpr unsigned char kWhitePixel[4] = {255, 255, 255, 255};
         m_defaultTexture.Initialize(*m_pDevice, 1, 1, kWhitePixel, sizeof(kWhitePixel));
     }
@@ -271,15 +137,34 @@ namespace Doodle
         m_defaultTexture.Destroy();
     }
 
-    VkDescriptorSet DoodleDescriptorManager::GetOrCreateTextureDescriptorSet(const DoodleTexture& texture)
+    VkDescriptorSet DoodleDescriptorManager::GetOrCreateMaterialDescriptorSet(const DoodleMaterial& material)
     {
-        const auto it = m_textureDescriptorSets.find(&texture);
-        if (it != m_textureDescriptorSets.end())
+        const auto it = m_materialDescriptorSets.find(&material);
+        if (it != m_materialDescriptorSets.end())
         {
             return it->second;
         }
 
-        const VkDescriptorSetLayout setLayout = m_materialDescriptorSetLayout;
+        const DoodleShader* pShader = material.GetShader();
+        if (pShader == nullptr)
+        {
+            throw std::logic_error("draw item material has no shader");
+        }
+
+        //着色器没有声明贴图：没有 set 1，录制侧不绑。也缓存下来，之后每帧只查一次表
+        const VkDescriptorSetLayout setLayout = pShader->GetShaderDescriptorSetLayout();
+        if (setLayout == VK_NULL_HANDLE)
+        {
+            m_materialDescriptorSets.emplace(&material, VK_NULL_HANDLE);
+            return VK_NULL_HANDLE;
+        }
+
+        //属性数由着色器加载时按属性契约卡住，这里只防御：下面的写入数组按上限开在栈上
+        const std::vector<DoodleShaderProperty>& properties = pShader->GetShaderProperties();
+        if (properties.size() > kMaxShaderProperties)
+        {
+            throw std::logic_error("shader declares more properties than kMaxShaderProperties");
+        }
 
         //池块是条件选择的，所以把「用某一块池分配」收进一个小函数：
         //每次分配仍然是一次完整、const 的 VkDescriptorSetAllocateInfo
@@ -299,47 +184,61 @@ namespace Doodle
         VkResult result = VK_ERROR_OUT_OF_POOL_MEMORY;
 
         //先试当前池块。还没有池时保持 OUT_OF_POOL_MEMORY，走下面的追加路径
-        if (!m_textureDescriptorPools.empty())
+        if (!m_materialDescriptorPools.empty())
         {
-            result = allocateFromPool(m_textureDescriptorPools.back(), descriptorSet);
+            result = allocateFromPool(m_materialDescriptorPools.back(), descriptorSet);
         }
 
-        //当前块满了就追加一块再试。池没有 FREE 位，正常只会撞
-        //VK_ERROR_OUT_OF_POOL_MEMORY；FRAGMENTED_POOL 一并处理，
+        //当前块满了（集合数或贴图描述符数用完）就追加一块再试。池没有 FREE 位，
+        //正常只会撞 VK_ERROR_OUT_OF_POOL_MEMORY；FRAGMENTED_POOL 一并处理，
         //避免将来加 FREE 位后漏掉
         if (result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL)
         {
-            AddTextureDescriptorPool();
-            result = allocateFromPool(m_textureDescriptorPools.back(), descriptorSet);
+            AddMaterialDescriptorPool();
+            result = allocateFromPool(m_materialDescriptorPools.back(), descriptorSet);
         }
 
         if (result != VK_SUCCESS)
         {
-            throw std::runtime_error("failed to allocate texture descriptor set!");
+            throw std::runtime_error("failed to allocate material descriptor set!");
         }
 
-        //纹理上传完成后就是 SHADER_READ_ONLY_OPTIMAL，这里不需要再做布局转换。
-        //view 与 sampler 都来自纹理资产；同一张纹理被多个材质引用时共用这个集合
-        const VkDescriptorImageInfo imageInfo
+        //每个属性写一张：材质配了就用材质的，没配就用默认白图。
+        //贴图上传完成后就是 SHADER_READ_ONLY_OPTIMAL，这里不需要再做布局转换；
+        //view 与 sampler 都来自贴图资产。
+        //imageInfos 要活到 vkUpdateDescriptorSets 返回 —— 写入结构里存的是它的地址
+        std::array<VkDescriptorImageInfo, kMaxShaderProperties> imageInfos{};
+        std::array<VkWriteDescriptorSet, kMaxShaderProperties> descriptorWrites{};
+        for (std::size_t i = 0; i < properties.size(); ++i)
         {
-            .sampler = texture.GetSampler(),
-            .imageView = texture.GetImageView(),
-            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-        };
+            const DoodleTexture* pTexture = material.GetTexture(properties[i].name);
+            const DoodleTexture& texture = pTexture != nullptr ? *pTexture : m_defaultTexture;
 
-        const VkWriteDescriptorSet descriptorWrite
-        {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet = descriptorSet,
-            .dstBinding = 0,
-            .dstArrayElement = 0,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .pImageInfo = &imageInfo
-        };
+            imageInfos[i] =
+            {
+                .sampler = texture.GetSampler(),
+                .imageView = texture.GetImageView(),
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+            };
 
-        vkUpdateDescriptorSets(m_pDevice->GetLogicalDevice(), 1, &descriptorWrite, 0, nullptr);
-        m_textureDescriptorSets.emplace(&texture, descriptorSet);
+            descriptorWrites[i] =
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = descriptorSet,
+                .dstBinding = properties[i].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo = &imageInfos[i]
+            };
+        }
+
+        vkUpdateDescriptorSets(m_pDevice->GetLogicalDevice(),
+                               static_cast<uint32_t>(properties.size()),
+                               descriptorWrites.data(),
+                               0,
+                               nullptr);
+        m_materialDescriptorSets.emplace(&material, descriptorSet);
         return descriptorSet;
     }
 }

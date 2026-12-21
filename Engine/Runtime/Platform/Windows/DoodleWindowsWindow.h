@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <cstdint>
+#include "Utility/DoodleCommon.h"
 
 #include "../DoodleWindow.h"
 

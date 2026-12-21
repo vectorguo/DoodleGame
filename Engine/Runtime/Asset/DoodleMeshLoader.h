@@ -7,8 +7,7 @@
 
 #pragma once
 
-#include <memory>
-#include <string_view>
+#include "Utility/DoodleCommon.h"
 
 #include "DoodleAssetLoader.h"
 #include "Rendering/DoodleMesh.h"

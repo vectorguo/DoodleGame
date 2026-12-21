@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "Utility/DoodleCommon.h"
+
 #include "../DoodleFileSystem.h"
 
 namespace Doodle

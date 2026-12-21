@@ -16,6 +16,7 @@
 #include "Core/DoodleComponentConfig.h"
 #include "Core/DoodleGameObject.h"
 #include "Core/DoodleTransform.h"
+#include "Platform/DoodleScreen.h"
 
 namespace Doodle
 {
@@ -150,8 +151,11 @@ namespace Doodle
             transform.GetUp());
     }
 
-    glm::mat4 DoodleCamera::GetProjectionMatrix(const float aspect) const
+    glm::mat4 DoodleCamera::GetProjectionMatrix() const
     {
+        // 显示方向的宽高比，本帧快照：与渲染这一帧的交换链一致（见 DoodleScreen）
+        const float aspect = DoodleScreen::GetAspect();
+
         glm::mat4 proj(1.0f);
 
         switch (m_projectionType)
@@ -179,13 +183,14 @@ namespace Doodle
         // GLM 默认按 OpenGL 的裁剪空间生成投影；Vulkan 的 Y 轴方向相反。
         // Z 轴方向已经由 CMake 里的 GLM_FORCE_DEPTH_ZERO_TO_ONE 处理，
         // 这里只剩 Y 需要翻转。两种投影都必须走这一步。
-        //
-        // 这一步必须排在交换链预旋转之前：它负责「换成 Vulkan 的 NDC」，
-        // 而预旋转是在 Vulkan 的 NDC 里做的。预旋转不在这里 —— 它属于渲染
-        // 门面（见 DoodleForwardPass::UpdatePassUbo）
         proj[1][1] *= -1.0f;
 
-        return proj;
+        // 最后把整幅画面转到交换链图像自己的朝向上。桌面是单位阵，这一乘不改变结果。
+        //
+        // 必须排在 Y 翻转之后、作为投影的最后一步左乘：Y 翻转负责换成 Vulkan 的 NDC，
+        // 显示→图像旋转是在 Vulkan 的 NDC 里做的。顺序一换，Android 上会静默变形。
+        // 显示→图像旋转与上面的宽高比来自同一次 DoodleScreen 刷新，不会错开
+        return DoodleScreen::GetDisplayToImageRotation() * proj;
     }
 
     void DoodleCamera::SortCameras()

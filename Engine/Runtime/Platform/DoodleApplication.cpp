@@ -9,6 +9,7 @@
 #include "DoodleFileSystem.h"
 #include "Input/DoodleInput.h"
 #include "DoodlePackageRegistration.h"
+#include "DoodleScreen.h"
 #include "DoodleWindow.h"
 
 #include "Core/DoodleGameObject.h"
@@ -131,6 +132,10 @@ namespace Doodle
         // 它们只借不放，窗口的持有者仍在本类
         m_renderManager.Initialize(*m_pWindow);
 
+        // 交换链刚建好就刷一次屏幕快照：下面加载启动场景时，组件的 OnAwake
+        // 已经能读到有效的尺寸与宽高比，不必等到第一帧 Tick
+        DoodleScreen::Update(m_renderManager.GetSwapChain());
+
         // 资产管理器的内建 loader 只需要文件来源与设备。上传用的传输池由
         // DoodleGraphicsBuffer / DoodleTexture 自己通过 DoodleCommandManager
         // 的单例取，不需要从这里把命令管理层传下去。
@@ -204,6 +209,12 @@ namespace Doodle
         // 是同一份状态。窗口轮询、右键捕获策略与切换后的重取都收在
         // DoodleInput::Update 里，应用层只负责按帧边界调它
         DoodleInput::Update(*m_pWindow);
+
+        // 屏幕快照（尺寸与显示→图像旋转）每帧从交换链重取一次，也在场景更新之前：组件与
+        // 本帧渲染的相机投影读到同一份值。交换链只会在 Render 里或两帧之间（表面
+        // 重建）换新，所以凡是真正录制的帧，这份快照都和交换链一致。
+        // 每帧重算而不是等重建时推送：切后台、旋转、缩放都不用各接一条通知
+        DoodleScreen::Update(m_renderManager.GetSwapChain());
 
         // 先更新场景，再收集本帧要画的东西，最后画：渲染读到的是本帧最新的
         // Transform，而收集夹在两者之间，拿到的是 Update 之后的一致快照

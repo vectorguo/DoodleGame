@@ -7,10 +7,7 @@
 
 #pragma once
 
-#include <string>
-#include <vector>
-
-#include <glm/glm.hpp>
+#include "Utility/DoodleCommon.h"
 
 #include "Core/DoodleComponentConfig.h"
 

@@ -7,11 +7,7 @@
 
 #pragma once
 
-#include <array>
-#include <cstddef>
-#include <cstdint>
-
-#include <glm/glm.hpp>
+#include "Utility/DoodleCommon.h"
 
 namespace Doodle
 {

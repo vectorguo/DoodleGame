@@ -7,9 +7,7 @@
 
 #pragma once
 
-#include <cstddef>
-
-#include <glm/glm.hpp>
+#include "Utility/DoodleCommon.h"
 
 #include "DoodleInputRawState.h"
 

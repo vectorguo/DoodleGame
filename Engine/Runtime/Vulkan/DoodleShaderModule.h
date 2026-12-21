@@ -4,10 +4,7 @@
 
 #pragma once
 
-#include <cstddef>
-#include <string>
-#include <vector>
-#include <vulkan/vulkan_core.h>
+#include "Utility/DoodleCommon.h"
 
 namespace Doodle
 {

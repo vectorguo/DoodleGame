@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <chrono>
+#include "Utility/DoodleCommon.h"
 
 namespace Doodle
 {
