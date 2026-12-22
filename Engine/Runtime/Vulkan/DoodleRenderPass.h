@@ -9,6 +9,7 @@
 
 #include "Utility/DoodleCommon.h"
 
+#include "DoodleDescriptorPool.h"
 #include "DoodleGraphicsBuffer.h"
 #include "DoodleRenderPassAttachmentFormats.h"
 #include "DoodleRenderPassLayout.h"
@@ -20,6 +21,7 @@ namespace Doodle
     //只在接口签名与成员指针里出现，完整定义留给源文件
     class DoodleVulkanDevice;
     class DoodleShader;
+    class DoodleTexture;
     struct DoodleFrameContext;
 
     /**
@@ -35,14 +37,19 @@ namespace Doodle
     struct DoodleRenderPassContext
     {
         /**
-         * 每条绘制项对应的 set 1，与 frameContext.drawItems 等长、下标一一对应
+         * 材质 set 1 的共享描述符池（自增长模式）
          *
-         * 由 DoodleDescriptorManager 按材质缓存，DoodleRenderPipeline 每帧解析一次；
-         * 所有用材质贴图的 pass 共用同一份结果 —— 材质的 set 1 布局按整个着色器
-         * 合并，在哪个 pass 的管线上都能绑。材质的着色器没有声明贴图时为
-         * VK_NULL_HANDLE，pass 不绑 set 1
+         * 由 DoodleRenderPipeline 持有；pass 绘制时交给材质，材质首次用到某个
+         * 属性时从它分配并写入自己的 set 1。set 0 的池不在这里，归各 pass 自己
          */
-        const std::vector<VkDescriptorSet>& materialDescriptorSets;
+        DoodleDescriptorPool& materialDescriptorPool;
+
+        /**
+         * 材质没配的贴图属性绑定的 1×1 默认白图
+         *
+         * 由 DoodleRenderPipeline 持有；只读，写进材质 set 1 时用
+         */
+        const DoodleTexture& defaultMaterialTexture;
     };
 
     /**
@@ -53,7 +60,9 @@ namespace Doodle
      * 构造时报上自己的类型，负责自己的附件与 Render 录制，并按自己的附件报出格式
      * （GetAttachmentFormats：颜色 / 深度附件格式与采样数）；基类构造时按类型绑定 DoodleRenderPassLayout，
      * 负责每个 pass 一份的每帧常量（UBO / 描述符集）与逐绘制项数据范围，以及「着色器 → 管线」
-     * 的创建、查找、持有与按附件格式原地重建。
+     * 的创建、查找、持有与按附件格式原地重建。set 0 每帧常量的布局 / 池 / 集合由本类
+     * 自己建与拆；材质 set 1 的集合由材质首次绘制时从渲染管线的共享池分配
+     * （见 DoodleMaterial::GetOrCreateDescriptorSet），不在本类。
      *
      * **附件格式**：真相在派生类的附件来源里，派生类通过 GetAttachmentFormats 报。
      * 基类记一份表里管线建的时候用的（m_attachmentFormats）：Initialize 时问一次记下，之后新建的
@@ -86,7 +95,7 @@ namespace Doodle
      * 类注释）。以后要做后台并行预编译，再和任务系统一起定加锁范围 —— 管线表、附件
      * 格式都要重新过一遍。
      *
-     * **生命周期**：由 DoodleRenderPipeline 持有，排在描述符管理器与驱动编译缓存之后建、
+     * **生命周期**：由 DoodleRenderPipeline 持有，排在材质描述符池与驱动编译缓存之后建、
      * 之前拆 —— 原地重建时还要用到每帧常量的描述符集布局；驱动编译缓存由管线对象
      * 在创建时自己取（全进程静态句柄，见 DoodleVulkanPipelineCompileCache），本类不持有。
      * Destroy 先拆管线，再拆本 pass 的常量资源（池 → 布局 → UBO）。派生 pass 目前没有
@@ -125,13 +134,13 @@ namespace Doodle
          * 把一个 pass 录进给定的命令缓冲
          *
          * 帧级数据（命令缓冲、帧 / 图像索引、绘制项）从 frameContext 取；
-         * 本帧共享的材质描述符集从 passContext 取。pass 自己的附件与常量资源
+         * 材质 set 1 的共享池与默认白图从 passContext 取。pass 自己的附件与常量资源
          * 由派生类持有（拥有或借用）。附件怎么转布局、用哪条管线、怎么绑描述符
          * 与顶点缓冲、发多少 draw，都是这个 pass 的事；命令缓冲的 begin / end
          * 与提交归 DoodleVulkanManager。
          *
          * @param frameContext 整帧的输入与状态；只在本次调用期间有效
-         * @param passContext 本帧各 pass 共用的材质描述符集；只在本次调用期间有效
+         * @param passContext 本帧各 pass 共用的材质描述符池与默认白图；只在本次调用期间有效
          *
          * @note 前置条件：命令缓冲已经 begin、尚未 end；GPU 不会在本 pass
          *       录制期间改写它引用的附件
@@ -226,6 +235,16 @@ namespace Doodle
          * @note 前置条件：尚未初始化
          */
         void Initialize(const DoodleVulkanDevice& device);
+
+        /**
+         * 本 pass 绑定的 Vulkan 设备；派生 pass 建 / 写自己的资源时取用
+         *
+         * 只能在 Initialize 之后、Destroy 之前调用
+         */
+        [[nodiscard]] const DoodleVulkanDevice& GetDevice() const
+        {
+            return *m_pDevice;
+        }
 
         /**
          * 确保某个着色器在本 pass 有管线；已经有就什么都不做
@@ -351,9 +370,9 @@ namespace Doodle
         VkDescriptorSetLayout m_passUboDescriptorSetLayout = VK_NULL_HANDLE;
 
         /**
-         * 每帧常量的描述符池；集合的寿命与池一致，随池一起失效
+         * 每帧常量的描述符池（固定模式）；集合的寿命与池一致，随池一起失效
          */
-        VkDescriptorPool m_passUboDescriptorPool = VK_NULL_HANDLE;
+        DoodleDescriptorPool m_passUboDescriptorPool{DoodleDescriptorPool::EMode::Fixed};
 
         /**
          * 每帧常量的描述符集：每在途帧一个，各自把该帧的 UBO 接到 binding 0

@@ -301,7 +301,7 @@ namespace Doodle
 
         for (const PropertyBinding& binding : propertyBindings)
         {
-            //set 1 只放贴图：描述符管理器只往里写 combined image sampler，一个绑定一张
+            //set 1 只放贴图：材质侧只往里写 combined image sampler，一个绑定一张
             if (binding.descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
                 binding.descriptorCount != 1)
             {

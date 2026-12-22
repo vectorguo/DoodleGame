@@ -33,8 +33,9 @@ namespace Doodle
      * baseColor 按 sRGB 书写。shader 省略时用 lit。加载器只产出内容（基色 / 贴图 /
      * 着色器），不解析管线 —— 管线由录制侧的各个 pass 按自己的描述现取。
      *
-     * 缓存与去重由 DoodleAssetLoader 基类按 key 负责；材质不持有 GPU 资源，
-     * 因此不需要重写 DestroyAsset。
+     * 缓存与去重由 DoodleAssetLoader 基类按 key 负责；材质缓存的 set 1 在首次绘制时
+     * 由它从渲染管线的共享池分配，不归 loader 建也不归 loader 拆，因此不需要重写
+     * DestroyAsset。
      *
      * 线程约定：加载会递归加载纹理 / 着色器（创建 Vulkan 资源），只能在主线程、
      * 初始化期调用。

@@ -42,7 +42,7 @@ namespace Doodle
      * 对不上时把缓存当成空的，但有些 Android 驱动对损坏的数据不够健壮，
      * 读盘那一侧要先自己核对数据头再交给驱动。
      *
-     * 生命周期：由 DoodleRenderPipeline 排在描述符管理器之后建、所有 pass 之后拆。
+     * 生命周期：由 DoodleRenderPipeline 排在材质描述符池之后建、所有 pass 之后拆。
      * 拆掉它不影响已经建好的管线 —— 管线只在创建那一刻读它 —— 但管线原地重建时
      * 还要用，所以让它活得比 pass 久。
      */

@@ -28,8 +28,8 @@ namespace Doodle
      *
      * 只有着色器真正读到的贴图才算属性：反射按入口点取绑定，声明了却没用的贴图不会出现。
      *
-     * 两处读它：DoodleShader 加载时按它核对并建 set 1 布局；DoodleDescriptorManager
-     * 按着色器反射出的属性给每个材质分配、写入 set 1。
+     * 两处读它：DoodleShader 加载时按它核对并建 set 1 布局；DoodleMaterial
+     * 首次绘制时按它从共享池分配、写入自己的 set 1。
      */
 
     /**
@@ -44,8 +44,8 @@ namespace Doodle
      * 一个着色器最多声明几个属性
      *
      * 规范只保证每个阶段至少能用 16 个采样器（maxPerStageDescriptorSamplers），
-     * 余量留给以后和每帧常量放在同一个集合里的 pass 级贴图（例如 shadow map）。DoodleDescriptorManager
-     * 也按它给描述符池定容量：任何一个材质集合都放得进一块新池
+     * 余量留给以后和每帧常量放在同一个集合里的 pass 级贴图（例如 shadow map）。
+     * 材质描述符池也按它定容量：任何一个材质集合都放得进一块新池
      */
     inline constexpr uint32_t kMaxShaderProperties = 8;
 
@@ -53,7 +53,7 @@ namespace Doodle
      * 一个着色器属性：着色器 set 1 里的一个绑定
      *
      * 由 DoodleShader 反射得到，按 binding 升序排列。材质按 name 配贴图，
-     * 描述符管理器按 binding 写入；stageFlags 只在 DoodleShader 建 set 1 布局时用
+     * 首次绘制时按 binding 写入自己的 set 1；stageFlags 只在 DoodleShader 建布局时用
      */
     struct DoodleShaderProperty
     {
