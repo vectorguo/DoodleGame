@@ -234,15 +234,16 @@ namespace Doodle
                     drawItemDataRange.size,
                     &drawItemData);
 
-                //每个网格一条顶点流，对应管线顶点输入的 binding 0
-                const VkBuffer vertexBuffer = mesh.GetVertexBuffer();
-                constexpr VkDeviceSize offset = 0;
-                vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
+                //顶点与索引同在网格的一块几何缓冲里：顶点段从偏移 0 起，
+                //作为一条顶点流对应管线顶点输入的 binding 0
+                const VkBuffer geometryBuffer = mesh.GetGeometryBuffer();
+                constexpr VkDeviceSize vertexOffset = 0;
+                vkCmdBindVertexBuffers(commandBuffer, 0, 1, &geometryBuffer, &vertexOffset);
 
-                //DoodleMesh 的索引统一是 uint32_t
-                vkCmdBindIndexBuffer(commandBuffer, mesh.GetIndexBuffer(), 0, VK_INDEX_TYPE_UINT32);
+                //索引段绑同一个句柄，偏移由网格给出（已按 uint32_t 对齐）；DoodleMesh 的索引统一是 uint32_t
+                vkCmdBindIndexBuffer(commandBuffer, geometryBuffer, mesh.GetGeometryIndexOffset(), VK_INDEX_TYPE_UINT32);
 
-                //子网格是共享索引缓冲里的一段；索引值直接指向整份顶点缓冲，vertexOffset 为 0
+                //子网格是索引段里的一段；索引值直接指向整个顶点段，vertexOffset 为 0
                 vkCmdDrawIndexed(commandBuffer,
                     submesh.indexCount,
                     1,

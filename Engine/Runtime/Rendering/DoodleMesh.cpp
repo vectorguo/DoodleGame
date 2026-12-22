@@ -7,6 +7,7 @@
 
 #include "DoodleMesh.h"
 
+#include <cstring>
 #include <stdexcept>
 
 namespace Doodle
@@ -18,14 +19,17 @@ namespace Doodle
 
     void DoodleMesh::InitializeBuffers(const DoodleVulkanDevice& device,
                                        const void* vertexData,
-                                       const VkDeviceSize vertexDataSize,
+                                       VkDeviceSize vertexDataSize,
                                        const EVertexFormat vertexFormat,
                                        const std::vector<uint32_t>& indices,
                                        const std::vector<DoodleSubmesh>& submeshes)
     {
-        // 先校验，后上传：本类的析构不销毁 GPU 资源，上传到一半抛异常会留下
-        // 没人释放的缓冲。子网格是绘制端唯一的分段依据，区间错了画面上会缺块，
-        // 校验层却一句话都不会说 —— 在这里当场拦住
+        // 先校验，后上传：析构不释放 GPU 资源，上传途中抛出会留下无主缓冲；
+        // 子网格区间错了校验层也不会报，只会画面缺块
+        if (vertexDataSize == 0)
+        {
+            throw std::runtime_error("mesh has no vertices");
+        }
         if (submeshes.empty())
         {
             throw std::runtime_error("mesh has no submeshes");
@@ -51,36 +55,35 @@ namespace Doodle
         }
         if (coveredIndices != indices.size())
         {
-            throw std::runtime_error("mesh submeshes do not cover the index buffer");
+            throw std::runtime_error("mesh submeshes do not cover all indices");
         }
 
-        m_vertexBuffer.Initialize(device,
-                                  vertexDataSize,
-                                  VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                  DoodleGraphicsBuffer::EMemoryType::DeviceLocal,
-                                  vertexData);
-        m_indexBuffer.Initialize(device,
-                                 indices.size() * sizeof(uint32_t),
-                                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                                 DoodleGraphicsBuffer::EMemoryType::DeviceLocal,
-                                 indices.data());
+        // vkCmdBindIndexBuffer 的 offset 须是索引类型大小的整数倍
+        constexpr VkDeviceSize indexAlignment = sizeof(uint32_t);
+        const VkDeviceSize geometryIndexOffset = (vertexDataSize + indexAlignment - 1) / indexAlignment * indexAlignment;
+        const VkDeviceSize indexDataSize = indices.size() * sizeof(uint32_t);
 
-        //两份缓冲都建成之后才记格式：中途抛出时网格仍是未初始化状态，
-        //不会出现「格式已写入、缓冲却缺一份」的半截对象
+        // 拼成一段连续字节一次上传；vector 值初始化，对齐空隙为 0
+        std::vector<uint8_t> geometryData(static_cast<size_t>(geometryIndexOffset + indexDataSize));
+        std::memcpy(geometryData.data(), vertexData, static_cast<size_t>(vertexDataSize));
+        std::memcpy(geometryData.data() + geometryIndexOffset, indices.data(), static_cast<size_t>(indexDataSize));
+
+        m_geometryBuffer.Initialize(device,
+                                    geometryData.size(),
+                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                                    DoodleGraphicsBuffer::EMemoryType::DeviceLocal,
+                                    geometryData.data());
+
+        // 缓冲建成后才写成员，Initialize 抛出时网格仍是未初始化状态
+        m_geometryIndexOffset = geometryIndexOffset;
         m_vertexFormat = vertexFormat;
-
-        // 区间是 CPU 侧数据，拷一份随网格保存：调用方的导入结果
-        // 在 Create 返回后就销毁了
         m_submeshes.assign(submeshes.begin(), submeshes.end());
     }
 
     void DoodleMesh::Destroy()
     {
-        m_vertexBuffer.Destroy();
-        m_indexBuffer.Destroy();
-
-        // 把 CPU 侧数据也清掉，Destroy 之后对象回到未初始化状态，
-        // 不会留下「缓冲没了但区间还在」的半截网格
+        m_geometryBuffer.Destroy();
+        m_geometryIndexOffset = 0;
         m_submeshes.clear();
     }
 }
