@@ -85,12 +85,42 @@ namespace Doodle
          * 成功之后、Destroy 之前。Initialize 之前 / Destroy 之后取到的是空壳，
          * 与 DoodleCommandManager 的口径一致。
          *
-         * 只给渲染内部（pass、诊断、预热）用：内容层与玩法层需要的入口是
+         * 只给渲染内部（pass、材质 set 1、诊断、预热）用：内容层与玩法层需要的入口是
          * DoodleRenderManager —— 「这一帧怎么画」不该被绕开帧顺序直接驱动
          */
         [[nodiscard]] static DoodleRenderPipeline& GetInstance()
         {
             return *s_pInstance;
+        }
+
+        /**
+         * 初始化时绑定的 Vulkan 设备；材质首次分配 set 1 时写描述符用
+         *
+         * @note 前置条件：Initialize 之后、Destroy 之前
+         */
+        [[nodiscard]] const DoodleVulkanDevice& GetDevice() const
+        {
+            return *m_pDevice;
+        }
+
+        /**
+         * 材质 set 1 的共享描述符池（自增长模式）；材质首次用到时从它分配
+         *
+         * @note 前置条件：Initialize 之后、Destroy 之前
+         */
+        [[nodiscard]] DoodleDescriptorPool& GetMaterialDescriptorPool()
+        {
+            return m_materialDescriptorPool;
+        }
+
+        /**
+         * 材质没配的贴图属性绑定的 1×1 默认白图
+         *
+         * @note 前置条件：Initialize 之后、Destroy 之前
+         */
+        [[nodiscard]] const DoodleTexture& GetDefaultMaterialTexture() const
+        {
+            return m_defaultMaterialTexture;
         }
 
         /**
@@ -126,9 +156,8 @@ namespace Doodle
         /**
          * 把本帧录进给定的命令缓冲
          *
-         * 从帧上下文读取帧索引、图像索引、命令缓冲与应用输入，构造本帧各 pass 共用的
-         * 上下文（材质描述符池与默认白图），然后交给每个 pass 录制。每个 pass 自己
-         * 负责写本帧常量 —— 写入位置必须在本槽位栅栏之后、该 pass 的命令录制之前。
+         * 从帧上下文读取帧索引、图像索引、命令缓冲与应用输入，交给每个 pass 录制。
+         * 每个 pass 自己负责写本帧常量 —— 写入位置必须在本槽位栅栏之后、该 pass 的命令录制之前。
          *
          * @param frameContext BeginFrame 填好状态字段的帧上下文
          *

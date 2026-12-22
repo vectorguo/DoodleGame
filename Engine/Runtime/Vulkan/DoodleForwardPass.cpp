@@ -65,13 +65,13 @@ namespace Doodle
         m_passUbos[frameContext.frameIndex].Write(&ubo, sizeof(ubo));
     }
 
-    void DoodleForwardPass::Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext)
+    void DoodleForwardPass::Render(const DoodleFrameContext& frameContext)
     {
         RecordImageTransitionToColorAttachment(frameContext);
         RecordImageTransitionToDepthAttachment(frameContext);
 
         RecordBeginRendering(frameContext);
-        RecordDrawItems(frameContext, passContext);
+        RecordDrawItems(frameContext);
         RecordEndRendering(frameContext);
 
         RecordImageTransitionToPresent(frameContext);
@@ -169,14 +169,13 @@ namespace Doodle
         }
     }
 
-    void DoodleForwardPass::RecordDrawItems(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) const
+    void DoodleForwardPass::RecordDrawItems(const DoodleFrameContext& frameContext) const
     {
         const VkCommandBuffer commandBuffer = frameContext.commandBuffer;
         const VkPushConstantRange drawItemDataRange = m_passLayout.drawItemDataRange;
 
         //已经绑定的PipelineObject
         const DoodleVulkanPipelineObject* pBoundPipeline = nullptr;
-
         VkDescriptorSet boundMaterialDescriptorSet = VK_NULL_HANDLE;
         for (std::size_t i = 0; i < frameContext.drawItems.size(); ++i)
         {
@@ -203,12 +202,9 @@ namespace Doodle
                     boundMaterialDescriptorSet = VK_NULL_HANDLE;
                 }
 
-                //材质贴图（set 1）：首次用到这个材质时由它自己从共享池分配并写入，
+                //材质贴图（set 1）：首次用到这个材质时由它自己从渲染管线的共享池分配并写入，
                 //之后直接返回缓存的集合；着色器没有声明属性时为空，不绑
-                const VkDescriptorSet materialDescriptorSet = material.GetOrCreateDescriptorSet(
-                    GetDevice(),
-                    passContext.materialDescriptorPool,
-                    passContext.defaultMaterialTexture);
+                const VkDescriptorSet materialDescriptorSet = material.GetOrCreateDescriptorSet();
                 if (materialDescriptorSet != VK_NULL_HANDLE && materialDescriptorSet != boundMaterialDescriptorSet)
                 {
                     vkCmdBindDescriptorSets(

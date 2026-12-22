@@ -13,13 +13,12 @@
 #include "Rendering/DoodleShaderProperty.h"
 #include "Rendering/DoodleTexture.h"
 #include "Vulkan/DoodleDescriptorPool.h"
+#include "Vulkan/DoodleRenderPipeline.h"
 #include "Vulkan/DoodleVulkanDevice.h"
 
 namespace Doodle
 {
-    VkDescriptorSet DoodleMaterial::GetOrCreateDescriptorSet(const DoodleVulkanDevice& device,
-                                                              DoodleDescriptorPool& pool,
-                                                              const DoodleTexture& defaultTexture) const
+    VkDescriptorSet DoodleMaterial::GetOrCreateDescriptorSet() const
     {
         if (m_descriptorSetResolved)
         {
@@ -48,8 +47,14 @@ namespace Doodle
             throw std::logic_error("shader declares more properties than kMaxShaderProperties");
         }
 
+        //设备、共享材质池与默认白图都从渲染管线单例取：只在 pass 录制期间调用，
+        //此时渲染管线已初始化、尚未销毁
+        DoodleRenderPipeline& renderPipeline = DoodleRenderPipeline::GetInstance();
+        const DoodleVulkanDevice& device = renderPipeline.GetDevice();
+        const DoodleTexture& defaultTexture = renderPipeline.GetDefaultMaterialTexture();
+
         VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
-        const VkResult allocateResult = pool.Allocate(setLayout, 1, &descriptorSet);
+        const VkResult allocateResult = renderPipeline.GetMaterialDescriptorPool().Allocate(setLayout, 1, &descriptorSet);
         if (allocateResult != VK_SUCCESS)
         {
             throw std::runtime_error("failed to allocate material descriptor set (VkResult " +

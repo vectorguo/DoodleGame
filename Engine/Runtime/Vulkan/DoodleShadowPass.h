@@ -68,7 +68,7 @@ namespace Doodle
          *
          * 本次是空操作：没有 shadow map、没有投射物绘制，也不消费任何描述符集。
          */
-        void Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) override;
+        void Render(const DoodleFrameContext& frameContext) override;
 
         /**
          * 为这批着色器预建阴影管线

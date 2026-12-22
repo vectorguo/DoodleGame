@@ -17,8 +17,6 @@ namespace Doodle
     //只在接口签名与成员指针里出现，完整定义留给使用它的源文件
     class DoodleShader;
     class DoodleTexture;
-    class DoodleVulkanDevice;
-    class DoodleDescriptorPool;
 
     /**
      * 材质资产：基色 + 按贴图属性配的贴图 + 着色器，以及首次绘制时缓存的 set 1
@@ -31,8 +29,8 @@ namespace Doodle
      * 名字就是 GLSL 里的变量名。着色器声明了几张，材质就能配几张；没配的属性绘制时
      * 绑定 1×1 白图。
      *
-     * set 1 不由本类持有池：首次绘制时 GetOrCreateDescriptorSet 从渲染管线的共享
-     * 材质描述符池分配一个集合、写入贴图并缓存在本对象里（布局来自着色器）；
+     * set 1 不由本类持有池：首次绘制时 GetOrCreateDescriptorSet 从渲染管线单例的
+     * 共享材质描述符池分配一个集合、写入贴图并缓存在本对象里（布局来自着色器）；
      * 句柄随池失效。管线由各个渲染 pass 的管线表持有；材质不记录管线 —— 管线是
      * 「着色器 × pass」的产物，录制时由当前 pass 按材质着色器现取。
      * 配置在加载完成后只读：第一次画过之后再改贴图 / 着色器不会生效。
@@ -116,40 +114,25 @@ namespace Doodle
         }
 
         /**
-         * 取这个材质的 set 1；首次调用时从共享池分配、写入并缓存
+         * 取这个材质的 set 1；首次调用时从渲染管线的共享材质池分配、写入并缓存
          *
-         * 每个贴图属性：材质配了图就写材质的贴图，没配就写 defaultTexture；
+         * 设备、材质描述符池与默认白图都从 DoodleRenderPipeline::GetInstance() 取。
+         * 每个贴图属性：材质配了图就写材质的贴图，没配就写默认白图；
          * 着色器没有声明属性时缓存并返回 VK_NULL_HANDLE，录制侧不绑 set 1。
-         * 只在渲染线程调用。
          *
-         * @param device 已初始化的 Vulkan 设备，写描述符用
-         * @param pool 渲染管线持有的材质描述符池（自增长模式）
-         * @param defaultTexture 材质没配的贴图属性绑定的默认白图
          * @return 这个材质的 set 1；着色器没有声明属性时为 VK_NULL_HANDLE
          *
+         * @note 只在渲染线程调用；前置条件：渲染管线已初始化且未销毁
          * @throw std::logic_error 材质没有着色器，或着色器属性数超出上限
          * @throw std::runtime_error 集合分配失败
          */
-        [[nodiscard]] VkDescriptorSet GetOrCreateDescriptorSet(const DoodleVulkanDevice& device,
-                                                               DoodleDescriptorPool& pool,
-                                                               const DoodleTexture& defaultTexture) const;
+        [[nodiscard]] VkDescriptorSet GetOrCreateDescriptorSet() const;
 
     private:
         /**
          * 材质着色器，非拥有；由加载器设置
          */
         const DoodleShader* m_pShader = nullptr;
-
-        /**
-         * 配置里的基色，按 sRGB 书写；送着色器前由调用侧转成线性
-         */
-        DoodleColor m_baseColor{0.82f, 0.82f, 0.82f, 1.0f};
-
-        /**
-         * 贴图属性名 → 贴图，非拥有；不在表里（或为 nullptr）的属性绘制时绑定默认白图。
-         * std::less<> 让 string_view 直接查表，不必先拼一个 std::string
-         */
-        std::map<std::string, const DoodleTexture*, std::less<>> m_textures;
 
         /**
          * 材质的 set 1；首次绘制时从共享池分配并缓存，VK_NULL_HANDLE 表示没有声明属性
@@ -163,5 +146,16 @@ namespace Doodle
          * 是否已经解析过 set 1：区分「还没分配」与「着色器没有属性、缓存为空句柄」
          */
         mutable bool m_descriptorSetResolved = false;
+
+        /**
+         * 配置里的基色，按 sRGB 书写；送着色器前由调用侧转成线性
+         */
+        DoodleColor m_baseColor;
+
+        /**
+         * 贴图属性名 → 贴图，非拥有；不在表里（或为 nullptr）的属性绘制时绑定默认白图。
+         * std::less<> 让 string_view 直接查表，不必先拼一个 std::string
+         */
+        std::map<std::string, const DoodleTexture*, std::less<>> m_textures;
     };
 }

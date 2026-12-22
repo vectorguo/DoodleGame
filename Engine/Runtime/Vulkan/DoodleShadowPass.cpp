@@ -14,7 +14,7 @@ namespace Doodle
         DoodleRenderPass::Initialize(info.device);
     }
 
-    void DoodleShadowPass::Render(const DoodleFrameContext&, const DoodleRenderPassContext&)
+    void DoodleShadowPass::Render(const DoodleFrameContext&)
     {
         //阴影渲染尚未实现：没有 shadow map 深度目标，也没有 shadow 管线。
         //实现顺序见类注释；在此之前本 pass 只占编排位置，不往命令缓冲里录任何东西

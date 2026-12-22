@@ -44,8 +44,7 @@ namespace Doodle
      * 现在会带 Vulkan 类型，这是刻意的取舍。
      *
      * 工程里 Context 的约定是「一次运行时操作的输入」：整帧的输入与状态都收在
-     * FrameContext；单个 pass 的输入用 DoodleRenderPassContext；初始化输入用
-     * ...InitInfo。
+     * FrameContext；初始化输入用 ...InitInfo。
      *
      * DoodleRenderManager::Render 只从调用方收绘制项；相机与主光源由它自己取，
      * 状态由后端填。以后帧级输入继续长时，往本结构加字段，公开的 Render 签名

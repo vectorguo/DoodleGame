@@ -70,7 +70,7 @@ namespace Doodle
          *
          * 管线按材质的着色器查表；查不到的绘制项跳过，每个着色器只报一次错
          */
-        void Render(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) override;
+        void Render(const DoodleFrameContext& frameContext) override;
 
     protected:
         /**
@@ -94,7 +94,7 @@ namespace Doodle
         /**
          * 逐绘制项录制，每项一次索引绘制；管线与 set 1 只在变化时重绑
          */
-        void RecordDrawItems(const DoodleFrameContext& frameContext, const DoodleRenderPassContext& passContext) const;
+        void RecordDrawItems(const DoodleFrameContext& frameContext) const;
 
         /**
          * 结束动态渲染，与 RecordBeginRendering 成对

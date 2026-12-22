@@ -104,23 +104,13 @@ namespace Doodle
 
     void DoodleRenderPipeline::Render(const DoodleFrameContext& frameContext)
     {
-        //材质 set 1 不在本层逐项解析：pass 拿到共享的材质描述符池与默认白图，
-        //绘制某个材质时由材质自己首次分配并缓存 set 1。frameContext / passContext
-        //只在本次 Render 期间有效。帧索引 / 图像索引 / 命令缓冲 / 绘制项都在
-        //frameContext 里，不重复放进 passContext
-        const DoodleRenderPassContext passContext
-        {
-            .materialDescriptorPool = m_materialDescriptorPool,
-            .defaultMaterialTexture = m_defaultMaterialTexture
-        };
-
         //按渲染顺序把每个 pass 录进同一条命令缓冲；pass 自己的附件与每帧常量
         //由各自的 pass 负责。每个 pass 依次 PreRender（写本帧常量）→ Render（录命令）→
         //PostRender（收尾）：本函数在 BeginFrame 的帧栅栏之后调用，这一帧的 UBO 已不再被 GPU 读
         for (auto* pRenderPass : GetRenderPasses())
         {
             pRenderPass->PreRender(frameContext);
-            pRenderPass->Render(frameContext, passContext);
+            pRenderPass->Render(frameContext);
             pRenderPass->PostRender(frameContext);
         }
     }
