@@ -15,6 +15,7 @@
 !/android/
 !/windows/
 !/待解决问题/
+!/Docs/
 
 # Shaders/ 下只有源文件，这里刻意不写任何忽略规则。
 #
