@@ -24,7 +24,7 @@ namespace Doodle
      * 渲染管理器：应用面对的渲染入口，也是后端与渲染管线的组合根
      *
      * 持有两个平级的子对象：
-     * - DoodleVulkanManager：设备、交换链、命令层、同步对象与帧时序；
+     * - DoodleVulkanManager：设备、设备内存分配器、交换链、命令层、同步对象与帧时序；
      * - DoodleRenderPipeline：深度图、材质描述符池与默认白图、驱动编译缓存与 pass。
      *
      * 本类只做编排：取主相机 / 主光源组帧上下文 → 开始一帧 → 交给渲染管线录
@@ -207,7 +207,7 @@ namespace Doodle
         static DoodleRenderManager* s_pInstance;
 
         /**
-         * Vulkan 后端：设备、交换链、命令层、同步对象与帧时序
+         * Vulkan 后端：设备、设备内存分配器、交换链、命令层、同步对象与帧时序
          *
          * 声明在前：渲染管线初始化时要借它的设备、交换链与命令层
          */

@@ -130,10 +130,9 @@ namespace Doodle
             for (DoodleGraphicsBuffer& buffer : m_passUbos)
             {
                 buffer.Initialize(
-                    *m_pDevice,
-                    m_passLayout.uboSize,
+                    DoodleGraphicsBuffer::EMemoryType::HostWritable,
                     VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                    DoodleGraphicsBuffer::EMemoryType::HostWritable);
+                    m_passLayout.uboSize);
             }
 
             //创建UBO的DescriptorSetLayout

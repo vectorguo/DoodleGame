@@ -54,9 +54,9 @@ namespace Doodle
         try
         {
             // fileSystem 在 Initialize 后固定不变：在这里传给 loader，由基类
-            // 保存非拥有指针，之后 Load 只带 key。网格 / 纹理 loader 另外记下设备；
+            // 保存非拥有指针，之后 Load 只带 key。纹理 / 着色器 loader 另外记下设备；
             // GPU 上传推迟到第一次 Load
-            RegisterLoader<DoodleMesh>(std::make_unique<DoodleMeshLoader>(context.device, *m_pFileSystem));
+            RegisterLoader<DoodleMesh>(std::make_unique<DoodleMeshLoader>(*m_pFileSystem));
             RegisterLoader<DoodleTexture>(std::make_unique<DoodleTextureLoader>(context.device, *m_pFileSystem));
             // 着色器要在材质之前注册：材质加载时会递归加载它引用的着色器
             RegisterLoader<DoodleShader>(std::make_unique<DoodleShaderLoader>(context.device, *m_pFileSystem));

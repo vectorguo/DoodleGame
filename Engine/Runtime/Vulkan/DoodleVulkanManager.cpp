@@ -7,11 +7,8 @@
 
 #include "DoodleVulkanManager.h"
 
-#include "../Platform/DoodleWindow.h"
 #include "DoodleVulkanConfig.h"
-
-#include <cstdint>
-#include <stdexcept>
+#include "../Platform/DoodleWindow.h"
 
 namespace Doodle
 {
@@ -22,12 +19,13 @@ namespace Doodle
         //窗口只借不放，本层不负责它的创建与销毁
         m_pWindow = &window;
 
+        //Device与DeviceMemory分配器初始化
         m_device.Initialize(window);
+        m_deviceMemoryAllocator.Initialize(m_device);
+
+        //交换链，命令层，同步对象初始化
         m_swapChain.Initialize(m_device, window);
-
-        //命令层只建命令池与缓冲；它不认识交换链、深度图或管线
         m_commandManager.Initialize(m_device);
-
         m_syncObjects.Initialize(m_device, m_swapChain);
     }
 
@@ -40,10 +38,15 @@ namespace Doodle
         //拆掉；本函数之后只剩设备级资源
         WaitForGpuIdle();
 
-        //按「使用者先、被使用者后」销毁：同步对象 → 命令层 → 交换链 → 设备
+        //按「使用者先、被使用者后」销毁：同步对象 → 命令层 → 分配器 → 交换链 → 设备。
+        //分配器排在所有缓冲之后：场景、资产（网格）在 DoodleApplication::DestroyRuntime 里、
+        //渲染管线（pass 的 UBO）在 DoodleRenderManager::Destroy 里，都先于本函数销毁；
+        //此刻还没还回来的区间会被分配器当作泄漏报出来
         m_syncObjects.Destroy();
         m_commandManager.Destroy();
         m_swapChain.Destroy();
+
+        m_deviceMemoryAllocator.Destroy();
         m_device.Destroy();
     }
 

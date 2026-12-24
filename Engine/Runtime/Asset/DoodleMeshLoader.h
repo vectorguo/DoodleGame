@@ -14,7 +14,6 @@
 
 namespace Doodle
 {
-    class DoodleVulkanDevice;
     class DoodleFileSystem;
 
     /**
@@ -33,14 +32,15 @@ namespace Doodle
      * 仍由基类按 key 负责；这些限制写在 DoodleFbxImporter / DoodleMesh 的
      * 注释里，换成模型资产时从那里扩展。
      *
-     * 设备在构造时注入，Create 时才用它上传：loader 注册本身不再碰 Vulkan，
-     * 失败点从「资产管理器初始化」推迟到「第一次 Load」，报错也能带上 key。
+     * loader 不持有设备：构造与注册本身不碰 Vulkan，失败点留在「第一次 Load」，
+     * 报错也能带上 key。Create 里新建的 DoodleMesh 上传几何数据时，由
+     * DoodleGraphicsBuffer 自己通过 DoodleVulkanManager 取设备。
      * 文件系统同样在构造时由基类保存非拥有指针，Load 只接收 key。
      */
     class DoodleMeshLoader final : public DoodleAssetLoader<DoodleMesh>
     {
     public:
-        DoodleMeshLoader(const DoodleVulkanDevice& device, const DoodleFileSystem& fileSystem);
+        explicit DoodleMeshLoader(const DoodleFileSystem& fileSystem);
         ~DoodleMeshLoader() override = default;
 
         DoodleMeshLoader(const DoodleMeshLoader&) = delete;
@@ -59,11 +59,5 @@ namespace Doodle
          * 之后设备上会留下这对缓冲，vkDestroyDevice 触发 VUID-05137
          */
         void DestroyAsset(DoodleMesh& mesh) override;
-
-    private:
-        /**
-         * Vulkan 设备，非拥有；寿命由 DoodleApplication 保证
-         */
-        const DoodleVulkanDevice* m_pDevice = nullptr;
     };
 }

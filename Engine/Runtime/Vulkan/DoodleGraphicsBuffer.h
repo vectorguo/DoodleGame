@@ -8,13 +8,12 @@
 
 #include "Utility/DoodleCommon.h"
 
+#include "DoodleDeviceMemoryAllocator.h"
+
 namespace Doodle
 {
-    //只在接口签名与成员指针里出现，完整定义留给源文件
-    class DoodleVulkanDevice;
-
     /**
-     * 一块 GPU 缓冲：VkBuffer 对象 + 它占的那块 VkDeviceMemory
+     * 一块 GPU 缓冲：VkBuffer 对象 + 它在某块 VkDeviceMemory 里占的那段区间
      *
      * 这两者在 Vulkan 里是两个独立对象：VkBuffer 只是一份「描述」（多大、用来干什么、
      * 怎么共享），它自己不含一个字节的存储；内存要另外分配，再用 vkBindBufferMemory
@@ -26,9 +25,11 @@ namespace Doodle
      *
      * 它不管什么：
      *
-     * - **不管内存池**。现在一块缓冲独占一块内存，偏移恒为 0。将来多个缓冲共用一块内存时，
-     *   内存的来源会换成「池 + 偏移」，那时改的是 Initialize 的签名和这里多一个 offset 字段，
-     *   调用点不动
+     * - **不持有设备**。建 / 销毁 VkBuffer 要用的逻辑设备从 DoodleVulkanManager 的单例
+     *   现取，调用方不再把设备一路传进来
+     * - **不管内存怎么分**。内存来自 DoodleDeviceMemoryAllocator 的单例：多个缓冲共用
+     *   一块 VkDeviceMemory，本缓冲只占其中一段 [offset, offset + size)。块的分配、
+     *   切分、映射与释放都归分配器，本类只保存分配结果、绑定时传入 offset、销毁时交回
      * - **拷贝内容在本类，命令与池在命令层**。GPU 侧的拷贝要命令池，而池归命令管理层；
      *   本类通过那层的单例把「拷什么」交给它：BeginTransferCommand →
      *   FillBufferTransferCommand → EndTransferCommand。这是一处**刻意的取舍**：原本
@@ -39,9 +40,9 @@ namespace Doodle
      *
      * 内存类型只开放两档（见 EMemoryType），数据进缓冲的路也只有三条：
      *
-     * - 初始化期一次性写入 DeviceLocal → 带 pData 的 Initialize（内部走中转拷贝）
+     * - 初始化期一次性写入 DeviceLocal → 带 bufferData 的 Initialize（内部走中转拷贝）
      * - 初始化后 GPU 侧拷贝 → CopyFrom / CopyTo
-     * - HostWritable 的 CPU 写入 → Write（第一次写自动建立持久映射）
+     * - HostWritable 的 CPU 写入 → Write（写的是分配器给的持久映射）
      *
      * 不开放原始 VkMemoryPropertyFlags：本类只支持上面两档的语义，让调用方拼出
      * 「类并不真正处理」的组合（比如 HOST_VISIBLE 不带 COHERENT），只会把错误拖到运行时
@@ -54,35 +55,12 @@ namespace Doodle
     {
     public:
         /**
-         * 内存类型：本类支持的两组内存要求
+         * 内存分档，定义在 DoodleDeviceMemoryAllocator::EMemoryType
          *
-         * 不是 Vulkan 的 VkMemoryType（那个是物理设备给出的内存类型索引），
-         * 而是本类对「这块缓冲住哪、CPU 能不能碰」的封闭分档。
-         * 每一档同时规定了分配时要满足的属性位、以及允许用哪些方法写数据
-         *
-         * 超出这两档的需求（CPU 读回、非一致内存、统一内存直写）等真有调用者时
-         * 再加档位 —— 每加一档都要同时定义「要求哪些属性位 + 配套的写入/同步语义」，
-         * 而不是把原始 flags 摊回给调用方
+         * 本类只开放两档（DeviceLocal / HostWritable），并把分档语义落到了写入方式上：
+         * HostWritable 才能 Write；DeviceLocal 只能经中转或 GPU 侧拷贝写入 —— 见 Write
          */
-        enum class EMemoryType
-        {
-            /**
-             * 设备本地：要求 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-             *
-             * 通常落在显存，GPU 访问最快。本类按策略禁止 CPU 映射它：
-             * CPU 提供的数据只能在初始化时经中转拷进去，之后由 GPU 侧操作填充。
-             * 适合初始化后内容不再变化、GPU 高频读取的数据（顶点、索引、静态贴图）
-             */
-            DeviceLocal,
-
-            /**
-             * CPU 可直接写：要求 HOST_VISIBLE | HOST_COHERENT
-             *
-             * CPU 可以直接映射写入，写完不需要手动 flush。适合每帧更新或一次性的
-             * 小数据（UBO、中转缓冲）。GPU 读它要过总线，不适合大块静态数据
-             */
-            HostWritable,
-        };
+        using EMemoryType = DoodleDeviceMemoryAllocator::EMemoryType;
 
         DoodleGraphicsBuffer() = default;
 
@@ -96,24 +74,23 @@ namespace Doodle
          * 建出缓冲对象、按它的内存需求分配、再绑起来
          *
          * 只负责「建成什么样」，不写任何数据，内容未定义。之后怎么填由类型决定：
-         * HostWritable 用 Write；DeviceLocal 用带 pData 的重载、CopyFrom 或 GPU 写入
+         * HostWritable 用 Write；DeviceLocal 用带 bufferData 的重载、CopyFrom 或 GPU 写入
          *
-         * @param device 已初始化的Vulkan设备，取逻辑设备与物理设备（查内存类型用）
-         * @param size 缓冲的逻辑尺寸，单位字节，必须大于 0。这是「里面装得下几个字节」，
-         *        不是分配尺寸 —— 后者由驱动算，通常更大
-         * @param usage 用途标志。决定这一路上驱动怎么摆放它，也决定哪些命令能访问它。
-         *        要被拷贝命令写入时必须带 VK_BUFFER_USAGE_TRANSFER_DST_BIT
          * @param memoryType 内存类型，取 DeviceLocal 或 HostWritable
+         * @param bufferUsageFlags 用途标志。决定这一路上驱动怎么摆放它，也决定哪些命令能访问它。
+         *        要被拷贝命令写入时必须带 VK_BUFFER_USAGE_TRANSFER_DST_BIT
+         * @param bufferSize 缓冲的逻辑尺寸，单位字节，必须大于 0。这是「里面装得下几个字节」，
+         *        不是分配尺寸 —— 后者由驱动算，通常更大
          *
-         * @throws std::runtime_error size 为 0，或找不到满足要求的内存类型
+         * @throws std::runtime_error bufferSize 为 0，找不到满足要求的内存类型，
+         *         或分配 / 绑定内存失败
          * @throws std::logic_error 本对象已经初始化过（要先 Destroy 再重建）
          *
          * @note 失败时会把已经建出来的部分收干净再抛，不会留下半成品
          */
-        void Initialize(const DoodleVulkanDevice& device,
-                        VkDeviceSize size,
-                        VkBufferUsageFlags usage,
-                        EMemoryType memoryType);
+        void Initialize(const EMemoryType memoryType,
+                        VkBufferUsageFlags bufferUsageFlags,
+                        VkDeviceSize bufferSize);
 
         /**
          * 建出缓冲，并在初始化期把初始数据放进去
@@ -124,24 +101,22 @@ namespace Doodle
          *   Write 进去、用 GPU 拷贝搬过来、等完成、销毁中转。数据从此住在显存里
          * - HostWritable：分配后直接 Write，不经过中转
          *
-         * @param device 已初始化的 Vulkan 设备
-         * @param size 数据字节数，也是本缓冲的逻辑尺寸
-         * @param usage 这份数据的用途，取 VERTEX_BUFFER / INDEX_BUFFER 之类；
-         *        DeviceLocal 路径需要的 TRANSFER_DST 由本函数加上，调用方不必自己带
          * @param memoryType 内存类型
-         * @param pData 初始数据，不得为空；要空缓冲请用不带 pData 的重载
+         * @param bufferUsageFlags 这份数据的用途，取 VERTEX_BUFFER / INDEX_BUFFER 之类；
+         *        DeviceLocal 路径需要的 TRANSFER_DST 由本函数加上，调用方不必自己带
+         * @param bufferData 初始化期写入的缓冲内容，不得为空；要空缓冲请用不带 bufferData 的重载
+         * @param bufferSize 缓冲的逻辑尺寸，单位字节，必须大于 0；bufferData 按这个字节数读入
          *
          * @note DeviceLocal 这条路内部会提交一次拷贝并等待完成。所以只能在初始化期
          *       调用，不得与在途的帧并发，且命令管理层的传输池必须已经建好 —— 见 CopyTo
          */
-        void Initialize(const DoodleVulkanDevice& device,
-                        VkDeviceSize size,
-                        VkBufferUsageFlags usage,
-                        EMemoryType memoryType,
-                        const void* pData);
+        void Initialize(const EMemoryType memoryType,
+                        VkBufferUsageFlags bufferUsageFlags,
+                        const void* bufferData,
+                        VkDeviceSize bufferSize);
 
         /**
-         * 销毁缓冲对象与它占的内存
+         * 销毁缓冲对象，并把它占的区间还给分配器
          *
          * @note 前置条件：GPU 已空闲。缓冲可能还在被在途的命令引用着，
          * 此刻销毁是未定义行为 —— 由 DoodleRenderManager::Destroy 的 vkDeviceWaitIdle 保证
@@ -151,12 +126,11 @@ namespace Doodle
         /**
          * 从 CPU 内存写一段数据进这块缓冲
          *
-         * 仅 HostWritable 类型可用。第一次调用会在内部建立整块缓冲的持久映射，
-         * 之后一直复用、直到 Destroy —— 帧循环里不会发生 map/unmap，
-         * 调用方也不需要持有映射指针
+         * 仅 HostWritable 类型可用。写的是分配器给的持久映射（所在内存块建出来时就整块
+         * 映射好了）—— 帧循环里不会发生 map/unmap，调用方也不需要持有映射指针
          *
          * @param pData 源数据
-         * @param size 要写的字节数，不得超过创建时的 size。只覆盖前 size 字节，
+         * @param size 要写的字节数，不得超过创建时的 bufferSize。只覆盖前 size 字节，
          *        其余内容保持不变；size 为 0 时是空操作
          *
          * @note HOST_COHERENT 保证写完不需要手动 flush；下一次 vkQueueSubmit
@@ -222,74 +196,38 @@ namespace Doodle
          * @note 不是分配尺寸。驱动给的分配通常更大（内部对齐、元数据），
          * 但拷贝区域与映射范围都必须落在请求尺寸之内
          */
-        [[nodiscard]] VkDeviceSize GetSize() const
+        [[nodiscard]] VkDeviceSize GetBufferSize() const
         {
-            return m_size;
+            return m_bufferSize;
         }
 
     private:
-        /**
-         * 建立整块缓冲的持久映射；已映射时是空操作
-         *
-         * 只由 Write 调用，调用前 Write 已经确认缓冲已初始化、类型是 HostWritable。
-         * 映射保留到 Destroy —— 它不归调用方管，也没有单独解除的公开入口
-         */
-        void Map();
-
-        /**
-         * 解除持久映射
-         *
-         * 未映射时是空操作。只由 Destroy 调用：释放内存之前必须先解除映射
-         */
-        void Unmap();
-
-        /**
-         * 把内存类型翻译成 Vulkan 的属性要求
-         *
-         * 类型是 API 的口径，属性位是实现的口径，翻译只在这一处发生。
-         * FindMemoryType 要求「全部满足」，所以返回的就是必须全中的那组位
-         */
-        [[nodiscard]] static VkMemoryPropertyFlags ToMemoryPropertyFlags(const EMemoryType memoryType);
-
-    private:
-        /**
-         * Vulkan设备层，在 Initialize 时绑定
-         */
-        const DoodleVulkanDevice* m_pDevice = nullptr;
-
         /**
          * 缓冲对象。不含存储，只是描述
          */
         VkBuffer m_buffer = VK_NULL_HANDLE;
 
         /**
-         * 缓冲占的那块内存
-         *
-         * 与 m_buffer 是两个独立对象：销毁句柄不会自动归还内存，须成对管理
+         * 创建时请求的尺寸，取用见 GetBufferSize
          */
-        VkDeviceMemory m_bufferMemory = VK_NULL_HANDLE;
-
-        /**
-         * 创建时请求的尺寸，取用见 GetSize
-         */
-        VkDeviceSize m_size = 0;
+        VkDeviceSize m_bufferSize = 0;
 
         /**
          * 内存类型，Initialize 时确定
          *
          * 留一份是为了让 Write 能当场判断这块缓冲到底能不能由 CPU 写 ——
-         * 否则错误要等到 vkMapMemory 失败，或者更糟，等到校验层报 VUID。
+         * 否则要等到对着空的映射指针 memcpy 才崩。
          * 存类型而不是原始属性位：类型就是本类支持的封闭集合，判断只有一种口径
          */
         EMemoryType m_memoryType = EMemoryType::DeviceLocal;
 
         /**
-         * 持久映射的 CPU 指针
+         * 缓冲占的那段内存：所在块、块内偏移、区间尺寸与映射指针
          *
-         * nullptr 表示还没建立。Write 第一次调用时映射整块缓冲，之后一直复用；
-         * Destroy 经 Unmap 把它恢复为 nullptr。它不是 VkDevice 的资源，
-         * 只是 vkMapMemory 的返回值，所以不需要单独销毁，解除映射即可
+         * 与 m_buffer 是两个独立对象：销毁句柄不会自动归还区间，须成对管理。
+         * 映射指针只在 HostWritable 时有值，它属于整块内存的持久映射，
+         * 不需要本类解除，区间交回分配器即可
          */
-        void* m_pMappedData = nullptr;
+        DoodleDeviceMemoryAllocator::AllocationResult m_memoryAllocation;
     };
 }

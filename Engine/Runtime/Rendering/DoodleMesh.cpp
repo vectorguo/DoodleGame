@@ -17,8 +17,7 @@ namespace Doodle
     {
     }
 
-    void DoodleMesh::InitializeBuffers(const DoodleVulkanDevice& device,
-                                       const void* vertexData,
+    void DoodleMesh::InitializeBuffers(const void* vertexData,
                                        VkDeviceSize vertexDataSize,
                                        const EVertexFormat vertexFormat,
                                        const std::vector<uint32_t>& indices,
@@ -68,11 +67,11 @@ namespace Doodle
         std::memcpy(geometryData.data(), vertexData, static_cast<size_t>(vertexDataSize));
         std::memcpy(geometryData.data() + geometryIndexOffset, indices.data(), static_cast<size_t>(indexDataSize));
 
-        m_geometryBuffer.Initialize(device,
-                                    geometryData.size(),
-                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                                    DoodleGraphicsBuffer::EMemoryType::DeviceLocal,
-                                    geometryData.data());
+        m_geometryBuffer.Initialize(
+            DoodleGraphicsBuffer::EMemoryType::DeviceLocal,
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            geometryData.data(),
+            geometryData.size());
 
         // 缓冲建成后才写成员，Initialize 抛出时网格仍是未初始化状态
         m_geometryIndexOffset = geometryIndexOffset;

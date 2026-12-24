@@ -10,6 +10,7 @@
 #include "Utility/DoodleCommon.h"
 
 #include "DoodleCommandManager.h"
+#include "DoodleDeviceMemoryAllocator.h"
 #include "Rendering/DoodleFrameContext.h"
 #include "DoodleSwapChain.h"
 #include "DoodleSyncObjects.h"
@@ -22,7 +23,7 @@ namespace Doodle
     class DoodleRenderManager;
 
     /**
-     * Vulkan 后端：设备、交换链、命令层、同步对象与帧时序
+     * Vulkan 后端：设备、设备内存分配器、交换链、命令层、同步对象与帧时序
      *
      * 负责「怎么把一帧交给系统」：初始化、表面生命周期、等栅栏、获取图像、
      * 提交、呈现与交换链重建。**不负责「这一帧怎么画」** —— 命令缓冲里录什么
@@ -81,16 +82,17 @@ namespace Doodle
         }
 
         /**
-         * 初始化后端：设备、交换链、命令层、同步对象
+         * 初始化后端：设备、设备内存分配器、交换链、命令层、同步对象
          *
          * @param window 提供表面的窗口；只借不放
          */
         void Initialize(DoodleWindow& window);
 
         /**
-         * 销毁后端：同步对象、命令层、交换链、设备
+         * 销毁后端：同步对象、命令层、设备内存分配器、交换链、设备
          *
-         * 前置条件：GPU 已空闲。本函数会自己再等一次，保证异步提交都完成
+         * 前置条件：GPU 已空闲，且所有缓冲都已销毁（资产、场景、渲染管线都排在本函数之前）。
+         * 本函数会自己再等一次，保证异步提交都完成
          */
         void Destroy();
 
@@ -229,6 +231,14 @@ namespace Doodle
          * Vulkan设备层：Instance / Surface / 物理设备 / 逻辑设备 / 队列
          */
         DoodleVulkanDevice m_device;
+
+        /**
+         * 设备内存分配器：缓冲的显存从这里按块切分
+         *
+         * 紧跟设备：设备一建好就要能分配（渲染管线初始化时就会建缓冲），
+         * 设备销毁前最后一批释放。资源类通过它的单例取用
+         */
+        DoodleDeviceMemoryAllocator m_deviceMemoryAllocator;
 
         /**
          * 交换链层：窗口的呈现目标

@@ -19,8 +19,8 @@
 
 namespace Doodle
 {
-    DoodleMeshLoader::DoodleMeshLoader(const DoodleVulkanDevice& device,const DoodleFileSystem& fileSystem)
-        : DoodleAssetLoader(fileSystem), m_pDevice(&device)
+    DoodleMeshLoader::DoodleMeshLoader(const DoodleFileSystem& fileSystem)
+        : DoodleAssetLoader(fileSystem)
     {
         // 这里不做任何上传：loader 注册是初始化链上最不该失败的一步。
         // 真正的资源错误留给 Create，报错时还能带上具体 key
@@ -39,7 +39,7 @@ namespace Doodle
         const DoodleFbxMeshData meshData = DoodleFbxImporter::Import(bytes, key);
 
         auto pMesh = std::make_unique<DoodleMesh>(key);
-        pMesh->Initialize(*m_pDevice, meshData.vertices, meshData.indices, meshData.submeshes);
+        pMesh->Initialize(meshData.vertices, meshData.indices, meshData.submeshes);
 
         return pMesh;
     }

@@ -76,10 +76,9 @@ namespace Doodle
         //中转缓冲：CPU 能写、GPU 能读。与顶点/索引缓冲同一套。
         //Initialize 失败时会自己清理，所以不需要在 catch 里 Destroy 未建成的缓冲
         DoodleGraphicsBuffer stagingBuffer;
-        stagingBuffer.Initialize(*m_pDevice,
-                                 size,
+        stagingBuffer.Initialize(DoodleGraphicsBuffer::EMemoryType::HostWritable,
                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                 DoodleGraphicsBuffer::EMemoryType::HostWritable);
+                                 size);
         stagingBuffer.Write(pixels, size);
 
         //传输命令的 begin / 录制 / 提交 / 等待都在命令层；这里只把

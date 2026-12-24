@@ -97,6 +97,8 @@ set(DOODLE_SHARED_SOURCES
     Engine/Runtime/Vulkan/DoodleSyncObjects.h
     Engine/Runtime/Vulkan/DoodleGraphicsBuffer.cpp
     Engine/Runtime/Vulkan/DoodleGraphicsBuffer.h
+    Engine/Runtime/Vulkan/DoodleDeviceMemoryAllocator.cpp
+    Engine/Runtime/Vulkan/DoodleDeviceMemoryAllocator.h
     Engine/Runtime/Vulkan/DoodleDepthImages.cpp
     Engine/Runtime/Vulkan/DoodleDepthImages.h
     Engine/Runtime/Vulkan/DoodleImage.cpp

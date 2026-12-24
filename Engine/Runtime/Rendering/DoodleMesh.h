@@ -74,7 +74,6 @@ namespace Doodle
          * 只有这一层是泛型的：模板把 vector 拆成「首地址 + 字节数」，
          * 连同 TVertex::kVertexFormat 交给 InitializeBuffers
          *
-         * @param device 已初始化的 Vulkan 设备，命令管理层的传输池已建好
          * @param vertices 顶点数据，不得为空
          * @param indices 索引数据，每个值都必须小于 vertices.size()
          * @param submeshes 按材质切好的索引区间，须满足 DoodleSubmesh 的不变量
@@ -84,13 +83,11 @@ namespace Doodle
          * @note 内部会提交一次拷贝并等待完成，只能在初始化期调用
          */
         template <typename TVertex>
-        void Initialize(const DoodleVulkanDevice& device,
-                        const std::vector<TVertex>& vertices,
+        void Initialize(const std::vector<TVertex>& vertices,
                         const std::vector<uint32_t>& indices,
                         const std::vector<DoodleSubmesh>& submeshes)
         {
-            InitializeBuffers(device,
-                              vertices.data(),
+            InitializeBuffers(vertices.data(),
                               vertices.size() * sizeof(TVertex),
                               TVertex::kVertexFormat,
                               indices,
@@ -168,8 +165,7 @@ namespace Doodle
          * @param vertexData 顶点数据首地址，按 vertexFormat 的布局排列
          * @param vertexDataSize 顶点数据的字节数
          */
-        void InitializeBuffers(const DoodleVulkanDevice& device,
-                               const void* vertexData,
+        void InitializeBuffers(const void* vertexData,
                                VkDeviceSize vertexDataSize,
                                const EVertexFormat vertexFormat,
                                const std::vector<uint32_t>& indices,
